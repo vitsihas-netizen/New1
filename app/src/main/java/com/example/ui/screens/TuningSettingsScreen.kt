@@ -157,7 +157,7 @@ fun TuningSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(0 to "Off", 15 to "15", 20 to "20", 35 to "35").forEach { (valN, label) ->
+                        listOf(0 to "Smooth", 15 to "15", 20 to "20", 35 to "35").forEach { (valN, label) ->
                             FilterChip(
                                 selected = config.reverifyEveryN == valN,
                                 onClick = { onUpdateConfig { it.copy(reverifyEveryN = valN) } },

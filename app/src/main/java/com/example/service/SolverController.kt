@@ -134,6 +134,16 @@ object SolverController {
         _lastCapturedBitmap.value = bitmap
     }
 
+    fun solveFromBoxEditor() {
+        _isEditingBox.value = false
+        val service = accessibilityServiceRef?.get()
+        if (service == null) {
+            _solverState.value = SolverState.Error("Enable Accessibility Service first")
+            return
+        }
+        service.startSolving()
+    }
+
     fun startOrResumeSolving() {
         _isEditingBox.value = false
         val service = accessibilityServiceRef?.get()

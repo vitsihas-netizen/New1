@@ -29,11 +29,13 @@ class SettingsRepository(private val context: Context) {
         val REVERIFY_EVERY_N = intPreferencesKey("reverify_every_n")
         val SHOW_DEBUG_OVERLAY = booleanPreferencesKey("show_debug_overlay")
         val AUTO_CONTINUE_NEXT_BATCH = booleanPreferencesKey("auto_continue_next_batch")
+        val CONFIG_VERSION = intPreferencesKey("config_version")
     }
 
     val configFlow: Flow<SolverConfig> = context.applicationContext.solverDataStore.data.map { prefs ->
+        val migrated = (prefs[Keys.CONFIG_VERSION] ?: 0) >= 2
         SolverConfig(
-            tapDelayMs = prefs[Keys.TAP_DELAY_MS] ?: 260L,
+            tapDelayMs = if (migrated) (prefs[Keys.TAP_DELAY_MS] ?: 150L) else 150L,
             tapDurationMs = prefs[Keys.TAP_DURATION_MS] ?: 35L,
             boxLeft = prefs[Keys.BOX_LEFT] ?: 0.02f,
             boxTop = prefs[Keys.BOX_TOP] ?: 0.16f,
@@ -41,7 +43,7 @@ class SettingsRepository(private val context: Context) {
             boxBottom = prefs[Keys.BOX_BOTTOM] ?: 0.83f,
             autoResizeBox = prefs[Keys.AUTO_RESIZE_BOX] ?: true,
             darkThreshold = prefs[Keys.DARK_THRESHOLD] ?: 0,
-            reverifyEveryN = prefs[Keys.REVERIFY_EVERY_N] ?: 20,
+            reverifyEveryN = if (migrated) (prefs[Keys.REVERIFY_EVERY_N] ?: 0) else 0,
             showDebugOverlay = prefs[Keys.SHOW_DEBUG_OVERLAY] ?: false,
             autoContinueNextBatch = prefs[Keys.AUTO_CONTINUE_NEXT_BATCH] ?: true
         )
@@ -49,8 +51,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun updateConfig(transform: (SolverConfig) -> SolverConfig) {
         context.applicationContext.solverDataStore.edit { prefs ->
+            val migrated = (prefs[Keys.CONFIG_VERSION] ?: 0) >= 2
             val current = SolverConfig(
-                tapDelayMs = prefs[Keys.TAP_DELAY_MS] ?: 260L,
+                tapDelayMs = if (migrated) (prefs[Keys.TAP_DELAY_MS] ?: 150L) else 150L,
                 tapDurationMs = prefs[Keys.TAP_DURATION_MS] ?: 35L,
                 boxLeft = prefs[Keys.BOX_LEFT] ?: 0.02f,
                 boxTop = prefs[Keys.BOX_TOP] ?: 0.16f,
@@ -58,7 +61,7 @@ class SettingsRepository(private val context: Context) {
                 boxBottom = prefs[Keys.BOX_BOTTOM] ?: 0.83f,
                 autoResizeBox = prefs[Keys.AUTO_RESIZE_BOX] ?: true,
                 darkThreshold = prefs[Keys.DARK_THRESHOLD] ?: 0,
-                reverifyEveryN = prefs[Keys.REVERIFY_EVERY_N] ?: 20,
+                reverifyEveryN = if (migrated) (prefs[Keys.REVERIFY_EVERY_N] ?: 0) else 0,
                 showDebugOverlay = prefs[Keys.SHOW_DEBUG_OVERLAY] ?: false,
                 autoContinueNextBatch = prefs[Keys.AUTO_CONTINUE_NEXT_BATCH] ?: true
             )
@@ -74,6 +77,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.REVERIFY_EVERY_N] = updated.reverifyEveryN
             prefs[Keys.SHOW_DEBUG_OVERLAY] = updated.showDebugOverlay
             prefs[Keys.AUTO_CONTINUE_NEXT_BATCH] = updated.autoContinueNextBatch
+            prefs[Keys.CONFIG_VERSION] = 2
         }
     }
 }

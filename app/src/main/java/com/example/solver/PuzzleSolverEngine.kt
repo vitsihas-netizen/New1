@@ -26,8 +26,7 @@ class PuzzleSolverEngine {
                 roiWidth = analysis.roiWidth,
                 roiHeight = analysis.roiHeight,
                 boardBounds = analysis.boardBounds,
-                popupReason = analysis.popupReason,
-                redHeartPixels = analysis.redHeartPixels
+                popupReason = analysis.popupReason
             )
         }
 
@@ -40,11 +39,13 @@ class PuzzleSolverEngine {
         val blockers = Array<MutableSet<Int>>(n) { HashSet() }
         val dependents = Array<MutableList<Int>>(n) { ArrayList() }
         val exitDistance = IntArray(n)
+        val exitTravelPx = IntArray(n)
+        val blockedByUnknown = BooleanArray(n)
 
         val roiW = analysis.roiWidth
         val roiH = analysis.roiHeight
         val grid = analysis.componentGrid
-        val lateralHalf = max(1, (analysis.estimatedStrokeWidth * 0.35f).roundToInt())
+        val lateralHalf = max(2, (analysis.estimatedStrokeWidth * 0.45f).roundToInt())
 
         // Raycast from each arrow's tip in its exit direction to the board edge
         for (i in 0 until n) {
@@ -55,6 +56,13 @@ class PuzzleSolverEngine {
             val dy = arrow.direction.dy
             val px = -dy
             val py = dx
+
+            exitTravelPx[i] = when (arrow.direction) {
+                com.example.model.Direction.UP -> (arrow.boundingBox.bottom - analysis.roiTop).coerceAtLeast(0)
+                com.example.model.Direction.DOWN -> ((analysis.roiTop + roiH) - arrow.boundingBox.top).coerceAtLeast(0)
+                com.example.model.Direction.LEFT -> (arrow.boundingBox.right - analysis.roiLeft).coerceAtLeast(0)
+                com.example.model.Direction.RIGHT -> ((analysis.roiLeft + roiW) - arrow.boundingBox.left).coerceAtLeast(0)
+            }
 
             var x = startX + dx
             var y = startY + dy
@@ -69,8 +77,12 @@ class PuzzleSolverEngine {
                         val hitCompId = grid[ry * roiW + rx]
                         if (hitCompId > 0 && hitCompId != arrow.componentId) {
                             val blockerIdx = compToIndex[hitCompId]
-                            if (blockerIdx != null && blockers[i].add(blockerIdx)) {
-                                dependents[blockerIdx].add(i)
+                            if (blockerIdx != null) {
+                                if (blockers[i].add(blockerIdx)) {
+                                    dependents[blockerIdx].add(i)
+                                }
+                            } else {
+                                blockedByUnknown[i] = true
                             }
                         }
                     }
@@ -81,16 +93,17 @@ class PuzzleSolverEngine {
             exitDistance[i] = dist
         }
 
-        // Topological sort (peeling unblocked arrows iteratively by wave layer)
+        // Kahn's topological sort peeling unblocked arrows wave by wave
         val inDegree = IntArray(n) { blockers[it].size }
         val layerOf = IntArray(n) { 0 }
         val removed = BooleanArray(n)
+        val stepPositionOfArrow = IntArray(n) { -1 }
         val readyQueue = PriorityQueue<Int>(
             compareBy<Int> { layerOf[it] }.thenBy { exitDistance[it] }.thenBy { it }
         )
 
         for (i in 0 until n) {
-            if (inDegree[i] == 0) {
+            if (inDegree[i] == 0 && !blockedByUnknown[i]) {
                 readyQueue.add(i)
             }
         }
@@ -103,13 +116,21 @@ class PuzzleSolverEngine {
                 val u = readyQueue.poll() ?: break
                 if (removed[u]) continue
                 removed[u] = true
+                val blockerStepList = if (blockers[u].isEmpty()) {
+                    emptyList()
+                } else {
+                    blockers[u].mapNotNull { b -> stepPositionOfArrow[b].takeIf { it >= 0 } }
+                }
+                stepPositionOfArrow[u] = orderedSteps.size
                 orderedSteps.add(
                     SolverStep(
                         stepIndex = orderedSteps.size + 1,
                         arrow = arrows[u],
                         blockerCountAtTime = 0,
                         isFallbackCycleBreak = false,
-                        layer = layerOf[u]
+                        layer = layerOf[u],
+                        directBlockerStepIndices = blockerStepList,
+                        exitTravelPx = exitTravelPx[u]
                     )
                 )
                 for (v in dependents[u]) {
@@ -118,13 +139,13 @@ class PuzzleSolverEngine {
                             layerOf[v] = layerOf[u] + 1
                         }
                         inDegree[v]--
-                        if (inDegree[v] <= 0) {
+                        if (inDegree[v] <= 0 && !blockedByUnknown[v]) {
                             readyQueue.add(v)
                         }
                     }
                 }
             } else {
-                // Circular dependency fallback: pick the unremoved arrow with fewest active blockers
+                // Remaining arrows are either blocked by an unknown component or part of a cycle
                 var bestIdx = -1
                 var bestBlockers = Int.MAX_VALUE
                 for (i in 0 until n) {
@@ -140,9 +161,10 @@ class PuzzleSolverEngine {
                     SolverStep(
                         stepIndex = orderedSteps.size + 1,
                         arrow = arrows[bestIdx],
-                        blockerCountAtTime = bestBlockers,
+                        blockerCountAtTime = bestBlockers + if (blockedByUnknown[bestIdx]) 1 else 0,
                         isFallbackCycleBreak = true,
-                        layer = layerOf[bestIdx] + 1
+                        layer = layerOf[bestIdx] + 1,
+                        exitTravelPx = exitTravelPx[bestIdx]
                     )
                 )
                 for (v in dependents[bestIdx]) {
@@ -151,7 +173,7 @@ class PuzzleSolverEngine {
                             layerOf[v] = layerOf[bestIdx] + 1
                         }
                         inDegree[v]--
-                        if (inDegree[v] <= 0) {
+                        if (inDegree[v] <= 0 && !blockedByUnknown[v]) {
                             readyQueue.add(v)
                         }
                     }
@@ -172,8 +194,7 @@ class PuzzleSolverEngine {
             roiWidth = analysis.roiWidth,
             roiHeight = analysis.roiHeight,
             boardBounds = analysis.boardBounds,
-            popupReason = analysis.popupReason,
-            redHeartPixels = analysis.redHeartPixels
+            popupReason = analysis.popupReason
         )
     }
 }

@@ -216,7 +216,7 @@ class FloatingOverlayService : Service() {
             bgColor = Color.rgb(16, 185, 129),
             textColor = Color.rgb(6, 11, 24)
         ) {
-            SolverController.startOrResumeSolving()
+            SolverController.solveFromBoxEditor()
         }
         container.addView(solveBtn)
 
@@ -432,10 +432,11 @@ class FloatingOverlayService : Service() {
                         playPauseButton?.setImageResource(android.R.drawable.ic_media_pause)
                     }
                     is SolverState.Paused -> {
-                        val pausedText = if (state.reason.contains("lives", ignoreCase = true) ||
-                            state.reason.contains("Popup", ignoreCase = true)
+                        val pausedText = if (state.reason.contains("Popup", ignoreCase = true) ||
+                            state.reason.contains("Dialog", ignoreCase = true) ||
+                            state.reason.contains("Lives", ignoreCase = true)
                         ) {
-                            "0 Hearts"
+                            "Popup Stop"
                         } else {
                             "Paused (${state.totalSteps})"
                         }

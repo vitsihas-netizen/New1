@@ -7,6 +7,7 @@ import android.graphics.Path
 import android.os.Build
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import com.example.model.SolverState
 import com.example.solver.PuzzleSolverEngine
 import com.example.vision.NormalizedBox
@@ -32,6 +33,17 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
     private var activeJob: Job? = null
     @Volatile
     private var paused = false
+    @Volatile
+    private var livePopupDetectedReason: String? = null
+
+    private val popupKeywords = listOf(
+        "out of lives",
+        "get more lives",
+        "restart game",
+        "level complete",
+        "next level",
+        "no thanks"
+    )
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -39,7 +51,26 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Passive; solving is explicitly triggered by the user via overlay or UI.
+        if (event == null || activeJob?.isActive != true || paused) return
+        val pkg = event.packageName?.toString().orEmpty()
+        if (pkg == packageName) return
+
+        // Quick event text check (<0.2ms) for modal dialogs / ad prompts
+        val eventText = buildString {
+            event.text?.forEach { append(it).append(' ') }
+            event.contentDescription?.let { append(it) }
+        }.lowercase()
+        if (eventText.isNotEmpty() && popupKeywords.any { eventText.contains(it) }) {
+            livePopupDetectedReason = "Popup dialog detected — paused safely"
+            return
+        }
+
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val detected = scanActiveWindowForPopupText()
+            if (detected != null) {
+                livePopupDetectedReason = detected
+            }
+        }
     }
 
     override fun onInterrupt() {
@@ -57,6 +88,29 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
         SolverController.detachAccessibilityService()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun scanActiveWindowForPopupText(): String? {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return null
+        if (root.packageName?.toString() == packageName) return null
+        return findPopupKeywordInNode(root, depth = 0)
+    }
+
+    private fun findPopupKeywordInNode(node: AccessibilityNodeInfo?, depth: Int): String? {
+        if (node == null || depth > 8) return null
+        val txt = node.text?.toString()?.lowercase().orEmpty()
+        val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
+        for (kw in popupKeywords) {
+            if (txt.contains(kw) || desc.contains(kw)) {
+                return "Popup dialog detected — paused safely"
+            }
+        }
+        val count = minOf(node.childCount, 24)
+        for (i in 0 until count) {
+            val hit = findPopupKeywordInNode(node.getChild(i), depth + 1)
+            if (hit != null) return hit
+        }
+        return null
     }
 
     fun autoFitBoxNow(onComplete: ((Boolean) -> Unit)? = null) {
@@ -81,6 +135,7 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
     fun scanOnly() {
         activeJob?.cancel()
         paused = false
+        livePopupDetectedReason = null
         activeJob = serviceScope.launch {
             try {
                 SolverController.updateState(SolverState.Capturing)
@@ -144,19 +199,33 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
     fun startSolving() {
         activeJob?.cancel()
         paused = false
+        livePopupDetectedReason = null
         activeJob = serviceScope.launch {
             val startTimeMs = System.currentTimeMillis()
             var totalSolved = 0
             var totalInitialDetected = 0
             var stagnationCount = 0
             var previousArrowCount = Int.MAX_VALUE
-            var sawLiveHearts = false
             var syncedBoxForLevel = false
 
             try {
                 while (true) {
                     while (paused) {
                         delay(80L)
+                    }
+
+                    // Instant check before even capturing screen
+                    val instantPopup = livePopupDetectedReason ?: scanActiveWindowForPopupText()
+                    if (instantPopup != null) {
+                        livePopupDetectedReason = null
+                        SolverController.updateState(
+                            SolverState.Paused(
+                                currentStep = totalSolved,
+                                totalSteps = totalSolved,
+                                reason = instantPopup
+                            )
+                        )
+                        return@launch
                     }
 
                     SolverController.updateState(SolverState.Capturing)
@@ -184,20 +253,6 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
                                 currentStep = totalSolved,
                                 totalSteps = totalSolved,
                                 reason = plan.popupReason
-                            )
-                        )
-                        return@launch
-                    }
-
-                    // Stop immediately if top bar hearts were present and now all 3 are gone (0 red hearts left)
-                    if (plan.redHeartPixels >= 60) {
-                        sawLiveHearts = true
-                    } else if (sawLiveHearts && plan.redHeartPixels < 20) {
-                        SolverController.updateState(
-                            SolverState.Paused(
-                                currentStep = totalSolved,
-                                totalSteps = totalSolved,
-                                reason = "Stopped: Out of lives (0 hearts left)"
                             )
                         )
                         return@launch
@@ -262,7 +317,6 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
                         stepCount
                     }
 
-                    // Never blindly tap a blocked arrow; if even step 0 is blocked, re-verify once or pause safely.
                     if (plan.orderedSteps[0].isFallbackCycleBreak) {
                         stagnationCount++
                         if (stagnationCount >= 2) {
@@ -275,28 +329,56 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
                             )
                             return@launch
                         }
-                        delay(420L)
+                        delay(360L)
                         continue
                     }
 
                     var executedInBatch = 0
                     var hitCycleBreak = false
-                    var lastLayer = 0
+                    val tapTimestampsMs = LongArray(batchLimit)
 
                     for (idx in 0 until batchLimit) {
                         while (paused) {
                             delay(80L)
                         }
+
+                        // Sub-millisecond guard against mid-batch popup dialogs
+                        val midPopup = livePopupDetectedReason ?: scanActiveWindowForPopupText()
+                        if (midPopup != null) {
+                            livePopupDetectedReason = null
+                            SolverController.updateState(
+                                SolverState.Paused(
+                                    currentStep = totalSolved,
+                                    totalSteps = totalSolved + (stepCount - idx),
+                                    reason = midPopup
+                                )
+                            )
+                            return@launch
+                        }
+
                         val step = plan.orderedSteps[idx]
                         if (step.isFallbackCycleBreak) {
                             hitCycleBreak = true
                             break
                         }
 
-                        // Wait for sliding arrows from the previous wave layer to clear the board
-                        if (step.layer > lastLayer) {
-                            delay(maxOf(320L, config.tapDelayMs))
-                            lastLayer = step.layer
+                        // Per-dependency clear timing: unrelated arrows flow continuously with zero wave pause,
+                        // while dependent arrows wait only if their direct blocker hasn't finished sliding off.
+                        if (step.directBlockerStepIndices.isNotEmpty()) {
+                            var earliestSafeMs = 0L
+                            for (bIdx in step.directBlockerStepIndices) {
+                                if (bIdx in 0 until idx) {
+                                    val blockerStep = plan.orderedSteps[bIdx]
+                                    val clearMs = (160L + (blockerStep.exitTravelPx * 0.24f).toLong())
+                                        .coerceIn(220L, 460L)
+                                    val safeAt = tapTimestampsMs[bIdx] + clearMs
+                                    if (safeAt > earliestSafeMs) earliestSafeMs = safeAt
+                                }
+                            }
+                            val nowMs = System.currentTimeMillis()
+                            if (earliestSafeMs > nowMs) {
+                                delay(earliestSafeMs - nowMs)
+                            }
                         }
 
                         SolverController.updateState(
@@ -312,6 +394,8 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
                             y = step.arrow.tapY.toFloat(),
                             durationMs = config.tapDurationMs
                         )
+                        tapTimestampsMs[idx] = System.currentTimeMillis()
+
                         if (!tapOk) {
                             paused = true
                             SolverController.updateState(
@@ -342,8 +426,8 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
                         )
                         return@launch
                     }
-                    // Wait for slide-out animations to complete before next screen capture
-                    delay(380L)
+                    // Wait for final arrows to finish sliding before confirming board is clear
+                    delay(340L)
                 }
             } catch (_: CancellationException) {
                 SolverController.updateState(SolverState.Idle)
@@ -370,6 +454,7 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
     }
 
     fun resumeSolving() {
+        livePopupDetectedReason = null
         if (activeJob?.isActive == true) {
             paused = false
         } else {
@@ -379,6 +464,7 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
 
     fun stopSolving() {
         paused = false
+        livePopupDetectedReason = null
         activeJob?.cancel()
         activeJob = null
         SolverController.updateState(SolverState.Idle)

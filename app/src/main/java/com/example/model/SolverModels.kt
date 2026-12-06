@@ -39,7 +39,9 @@ data class SolverStep(
     val arrow: DetectedArrow,
     val blockerCountAtTime: Int,
     val isFallbackCycleBreak: Boolean = false,
-    val layer: Int = 0
+    val layer: Int = 0,
+    val directBlockerStepIndices: List<Int> = emptyList(),
+    val exitTravelPx: Int = 0
 )
 
 data class SolvePlan(
@@ -54,12 +56,11 @@ data class SolvePlan(
     val roiWidth: Int,
     val roiHeight: Int,
     val boardBounds: BoardRect,
-    val popupReason: String? = null,
-    val redHeartPixels: Int = 0
+    val popupReason: String? = null
 )
 
 data class SolverConfig(
-    val tapDelayMs: Long = 260L,
+    val tapDelayMs: Long = 150L,
     val tapDurationMs: Long = 35L,
     val boxLeft: Float = 0.02f,
     val boxTop: Float = 0.16f,
@@ -67,7 +68,7 @@ data class SolverConfig(
     val boxBottom: Float = 0.83f,
     val autoResizeBox: Boolean = true,
     val darkThreshold: Int = 0, // 0 = auto Otsu
-    val reverifyEveryN: Int = 20, // 0 = disabled
+    val reverifyEveryN: Int = 0, // 0 = smooth continuous pass
     val showDebugOverlay: Boolean = false,
     val autoContinueNextBatch: Boolean = true
 )
