@@ -33,10 +33,10 @@ class SettingsRepository(private val context: Context) {
     }
 
     val configFlow: Flow<SolverConfig> = context.applicationContext.solverDataStore.data.map { prefs ->
-        val migrated = (prefs[Keys.CONFIG_VERSION] ?: 0) >= 2
+        val migrated = (prefs[Keys.CONFIG_VERSION] ?: 0) >= 3
         SolverConfig(
-            tapDelayMs = if (migrated) (prefs[Keys.TAP_DELAY_MS] ?: 150L) else 150L,
-            tapDurationMs = prefs[Keys.TAP_DURATION_MS] ?: 35L,
+            tapDelayMs = if (migrated) (prefs[Keys.TAP_DELAY_MS] ?: 85L) else 85L,
+            tapDurationMs = if (migrated) (prefs[Keys.TAP_DURATION_MS] ?: 28L) else 28L,
             boxLeft = prefs[Keys.BOX_LEFT] ?: 0.02f,
             boxTop = prefs[Keys.BOX_TOP] ?: 0.16f,
             boxRight = prefs[Keys.BOX_RIGHT] ?: 0.98f,
@@ -51,10 +51,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun updateConfig(transform: (SolverConfig) -> SolverConfig) {
         context.applicationContext.solverDataStore.edit { prefs ->
-            val migrated = (prefs[Keys.CONFIG_VERSION] ?: 0) >= 2
+            val migrated = (prefs[Keys.CONFIG_VERSION] ?: 0) >= 3
             val current = SolverConfig(
-                tapDelayMs = if (migrated) (prefs[Keys.TAP_DELAY_MS] ?: 150L) else 150L,
-                tapDurationMs = prefs[Keys.TAP_DURATION_MS] ?: 35L,
+                tapDelayMs = if (migrated) (prefs[Keys.TAP_DELAY_MS] ?: 85L) else 85L,
+                tapDurationMs = if (migrated) (prefs[Keys.TAP_DURATION_MS] ?: 28L) else 28L,
                 boxLeft = prefs[Keys.BOX_LEFT] ?: 0.02f,
                 boxTop = prefs[Keys.BOX_TOP] ?: 0.16f,
                 boxRight = prefs[Keys.BOX_RIGHT] ?: 0.98f,
@@ -77,7 +77,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.REVERIFY_EVERY_N] = updated.reverifyEveryN
             prefs[Keys.SHOW_DEBUG_OVERLAY] = updated.showDebugOverlay
             prefs[Keys.AUTO_CONTINUE_NEXT_BATCH] = updated.autoContinueNextBatch
-            prefs[Keys.CONFIG_VERSION] = 2
+            prefs[Keys.CONFIG_VERSION] = 3
         }
     }
 }

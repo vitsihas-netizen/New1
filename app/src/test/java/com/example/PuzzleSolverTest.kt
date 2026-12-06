@@ -135,10 +135,11 @@ class PuzzleSolverTest {
     }
 
     @Test
-    fun `stops immediately on both Out of Lives popup screenshots`() {
+    fun `stops immediately on all Out of Lives popup screenshots including overlay dots`() {
         val popupPaths = listOf(
             "public/assets/aistudio/Screenshot_20261207-013924_ad7766b5.png",
-            "public/assets/aistudio/Screenshot_20261207-021628_08a53ba7.png"
+            "public/assets/aistudio/Screenshot_20261207-021628_08a53ba7.png",
+            "public/assets/aistudio/Screenshot_20261207-023931_9ec28060.png"
         )
         for (relPath in popupPaths) {
             val popupFile = File("../$relPath").takeIf { it.exists() } ?: File(relPath)
@@ -153,6 +154,34 @@ class PuzzleSolverTest {
             assertTrue("Expected popupReason to trigger on $relPath", plan.popupReason != null)
             assertEquals(0, plan.orderedSteps.size)
         }
+    }
+
+    @Test
+    fun `detects tight U-turns and short arrows near bottom edge without false corners`() {
+        val img = BufferedImage(1080, 1920, BufferedImage.TYPE_INT_ARGB)
+        val g = img.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        g.color = Color.WHITE
+        g.fillRect(0, 0, 1080, 1920)
+        g.color = Color(12, 24, 56)
+        g.stroke = BasicStroke(6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+
+        // Tight U-turn pointing DOWN near bottom
+        drawArrow(g, listOf(220f to 1460f, 220f to 1320f, 300f to 1320f, 300f to 1460f), Direction.DOWN, 18f)
+        // Very short 1-cell arrow pointing RIGHT near bottom
+        drawArrow(g, listOf(640f to 1500f, 700f to 1500f), Direction.RIGHT, 18f)
+        // Arrow pointing LEFT with U-hook
+        drawArrow(g, listOf(560f to 620f, 560f to 520f, 440f to 520f), Direction.LEFT, 18f)
+        g.dispose()
+
+        val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
+        val config = SolverConfig(autoResizeBox = true)
+        val analysis = visionProcessor.analyzeFullImagePixels(pixels, img.width, img.height, config)
+        val plan = solverEngine.buildSolvePlan(analysis)
+
+        assertEquals(null, plan.popupReason)
+        assertEquals(3, plan.arrows.size)
+        assertEquals(0, plan.unresolvedCount)
     }
 
     private fun drawArrow(

@@ -1,6 +1,8 @@
 package com.example.service
 
 import android.graphics.Bitmap
+import android.os.SystemClock
+import com.example.model.BoardRect
 import com.example.model.SolvePlan
 import com.example.model.SolverConfig
 import com.example.model.SolverState
@@ -27,6 +29,9 @@ object SolverController {
     private val _isEditingBox = MutableStateFlow(false)
     val isEditingBox: StateFlow<Boolean> = _isEditingBox.asStateFlow()
 
+    private val _previewPlanVisible = MutableStateFlow(false)
+    val previewPlanVisible: StateFlow<Boolean> = _previewPlanVisible.asStateFlow()
+
     private val _lastSolvePlan = MutableStateFlow<SolvePlan?>(null)
     val lastSolvePlan: StateFlow<SolvePlan?> = _lastSolvePlan.asStateFlow()
 
@@ -36,8 +41,20 @@ object SolverController {
     private val _config = MutableStateFlow(SolverConfig())
     val config: StateFlow<SolverConfig> = _config.asStateFlow()
 
+    @Volatile
+    var controlBarScreenRect: BoardRect? = null
+        private set
+
+    @Volatile
+    var isTapDispatchActive: Boolean = false
+        private set
+
+    @Volatile
+    private var lastTapDispatchEndUptimeMs: Long = 0L
+
     private var accessibilityServiceRef: WeakReference<PuzzleSolverAccessibilityService>? = null
     private var persistConfigCallback: ((SolverConfig) -> Unit)? = null
+    private var controlBarPassThroughCallback: ((Boolean) -> Unit)? = null
 
     fun attachAccessibilityService(service: PuzzleSolverAccessibilityService) {
         accessibilityServiceRef = WeakReference(service)
@@ -54,15 +71,55 @@ object SolverController {
         persistConfigCallback = callback
     }
 
+    fun registerControlBarPassThrough(callback: ((Boolean) -> Unit)?) {
+        controlBarPassThroughCallback = callback
+    }
+
+    fun updateControlBarBounds(rect: BoardRect?) {
+        controlBarScreenRect = rect
+    }
+
+    fun isPointNearControlBar(x: Float, y: Float, marginPx: Int = 28): Boolean {
+        val r = controlBarScreenRect ?: return false
+        return x >= (r.left - marginPx) && x <= (r.right + marginPx) &&
+            y >= (r.top - marginPx) && y <= (r.bottom + marginPx)
+    }
+
+    fun setControlBarPassThrough(passThrough: Boolean) {
+        controlBarPassThroughCallback?.invoke(passThrough)
+    }
+
+    fun markTapDispatchActive(active: Boolean) {
+        isTapDispatchActive = active
+        if (!active) {
+            lastTapDispatchEndUptimeMs = SystemClock.uptimeMillis()
+        }
+    }
+
+    fun shouldIgnoreOverlayClick(): Boolean {
+        if (isTapDispatchActive) return true
+        return (SystemClock.uptimeMillis() - lastTapDispatchEndUptimeMs) < 150L
+    }
+
     fun setOverlayRunning(running: Boolean) {
         _overlayRunning.value = running
         if (!running) {
             _isEditingBox.value = false
+            _previewPlanVisible.value = false
+            controlBarScreenRect = null
         }
     }
 
     fun setOverlayHiddenForCapture(hidden: Boolean) {
         _overlayHiddenForCapture.value = hidden
+    }
+
+    fun setPreviewPlanVisible(visible: Boolean) {
+        _previewPlanVisible.value = visible
+    }
+
+    fun togglePreviewPlanVisible() {
+        _previewPlanVisible.value = !_previewPlanVisible.value
     }
 
     fun openBoxEditor() {
@@ -134,6 +191,16 @@ object SolverController {
         _lastCapturedBitmap.value = bitmap
     }
 
+    fun analyzeSelectedBox() {
+        _isEditingBox.value = false
+        val service = accessibilityServiceRef?.get()
+        if (service == null) {
+            _solverState.value = SolverState.Error("Enable Accessibility Service first")
+            return
+        }
+        service.analyzeSelectedBoxOnly()
+    }
+
     fun solveFromBoxEditor() {
         _isEditingBox.value = false
         val service = accessibilityServiceRef?.get()
@@ -152,6 +219,14 @@ object SolverController {
             return
         }
         when (_solverState.value) {
+            is SolverState.Analyzed -> {
+                val plan = _lastSolvePlan.value
+                if (plan != null && plan.orderedSteps.isNotEmpty()) {
+                    service.executePreAnalyzedPlan(plan)
+                } else {
+                    service.startSolving()
+                }
+            }
             is SolverState.Paused -> service.resumeSolving()
             is SolverState.Executing -> service.pauseSolving()
             is SolverState.Capturing, is SolverState.Analyzing -> Unit
@@ -160,12 +235,7 @@ object SolverController {
     }
 
     fun scanBoardOnly() {
-        val service = accessibilityServiceRef?.get()
-        if (service == null) {
-            _solverState.value = SolverState.Error("Enable Accessibility Service first")
-            return
-        }
-        service.scanOnly()
+        analyzeSelectedBox()
     }
 
     fun pauseSolving() {
@@ -174,6 +244,7 @@ object SolverController {
 
     fun stopSolving() {
         _isEditingBox.value = false
+        _previewPlanVisible.value = false
         accessibilityServiceRef?.get()?.stopSolving()
         _solverState.value = SolverState.Idle
     }

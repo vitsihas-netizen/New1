@@ -173,6 +173,7 @@ private fun HeroEngineCard(
         is SolverState.Executing -> CyanPulse to "Solving ${solverState.currentStep}/${solverState.totalSteps}"
         is SolverState.Capturing -> CyanPulse to "Capturing Screen…"
         is SolverState.Analyzing -> CobaltPrimary to "Running Vision…"
+        is SolverState.Analyzed -> EmeraldReady to "Analyzed ${solverState.arrowCount} arrows"
         is SolverState.Paused -> AmberWarn to solverState.reason
         is SolverState.Completed -> EmeraldReady to "Cleared ${solverState.solvedCount} arrows"
         is SolverState.Error -> CoralError to solverState.message
@@ -349,8 +350,8 @@ private fun WorkflowGuideCard() {
                 )
             }
             GuideStepRow("1", "Grant Overlay & Accessibility permissions above.")
-            GuideStepRow("2", "Tap Launch Floating Overlay to spawn the draggable control pill.")
-            GuideStepRow("3", "Open your Arrow Puzzle level (or the built-in Practice Board) and press Play.")
+            GuideStepRow("2", "Launch the Floating Overlay and use Box to frame your puzzle.")
+            GuideStepRow("3", "Tap Analyze to preview all arrows, verify them visually, then tap Run All.")
         }
     }
 }

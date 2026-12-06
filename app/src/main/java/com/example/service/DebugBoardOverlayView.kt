@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.view.View
 import com.example.model.SolvePlan
 
@@ -14,20 +15,43 @@ class DebugBoardOverlayView(context: Context) : View(context) {
     private var activeStepIndex: Int = -1
 
     private val roiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(140, 34, 211, 238)
+        color = Color.argb(175, 34, 211, 238)
         style = Paint.Style.STROKE
-        strokeWidth = 3f
+        strokeWidth = 3.5f
         pathEffect = DashPathEffect(floatArrayOf(16f, 10f), 0f)
     }
 
-    private val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(115, 59, 130, 246)
+    private val arrowVectorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(235, 16, 185, 129) // bright emerald green
         style = Paint.Style.STROKE
-        strokeWidth = 3f
+        strokeWidth = 4.5f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val cycleVectorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(240, 245, 158, 11) // amber warning for blocked/cycle
+        style = Paint.Style.STROKE
+        strokeWidth = 4.5f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val activeVectorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(255, 34, 211, 238) // cyan highlight
+        style = Paint.Style.STROKE
+        strokeWidth = 5.5f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
 
     private val tapDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(230, 16, 185, 129)
+        color = Color.argb(245, 16, 185, 129)
+        style = Paint.Style.FILL
+    }
+
+    private val cycleDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(245, 245, 158, 11)
         style = Paint.Style.FILL
     }
 
@@ -37,24 +61,25 @@ class DebugBoardOverlayView(context: Context) : View(context) {
     }
 
     private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(200, 15, 23, 42)
+        color = Color.argb(215, 11, 19, 43)
         style = Paint.Style.FILL
     }
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 24f
+        textSize = 21f
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
     }
+
+    private val arrowPath = Path()
+    private val screenLoc = IntArray(2)
 
     fun updatePlan(newPlan: SolvePlan?, currentStep: Int) {
         plan = newPlan
         activeStepIndex = currentStep
         invalidate()
     }
-
-    private val screenLoc = IntArray(2)
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -82,22 +107,45 @@ class DebugBoardOverlayView(context: Context) : View(context) {
             val tx = arrow.tapX.toFloat()
             val ty = arrow.tapY.toFloat()
 
-            // Exit vector indicator
-            val rayLen = 42f
-            canvas.drawLine(
-                hx,
-                hy,
-                hx + arrow.direction.dx * rayLen,
-                hy + arrow.direction.dy * rayLen,
-                rayPaint
-            )
+            val dx = arrow.direction.dx.toFloat()
+            val dy = arrow.direction.dy.toFloat()
+            val px = -dy
+            val py = dx
 
             val isCurrent = step.stepIndex == activeStepIndex
-            canvas.drawCircle(tx, ty, if (isCurrent) 14f else 8f, if (isCurrent) activeDotPaint else tapDotPaint)
+            val vecPaint = when {
+                isCurrent -> activeVectorPaint
+                step.isFallbackCycleBreak -> cycleVectorPaint
+                else -> arrowVectorPaint
+            }
 
-            if (steps.size <= 60 || step.stepIndex <= 15 || isCurrent) {
-                canvas.drawRoundRect(tx - 20f, ty - 34f, tx + 20f, ty - 10f, 8f, 8f, badgeBgPaint)
-                canvas.drawText(step.stepIndex.toString(), tx, ty - 15f, textPaint)
+            // Draw clear directional arrow overlay at the detected head so user can visually verify every arrow
+            val tailStartX = hx - dx * 12f
+            val tailStartY = hy - dy * 12f
+            val tipEndX = hx + dx * 28f
+            val tipEndY = hy + dy * 28f
+            val barb = if (isCurrent) 13f else 10f
+
+            arrowPath.reset()
+            arrowPath.moveTo(tailStartX, tailStartY)
+            arrowPath.lineTo(tipEndX, tipEndY)
+            arrowPath.moveTo(tipEndX - dx * barb + px * barb * 0.75f, tipEndY - dy * barb + py * barb * 0.75f)
+            arrowPath.lineTo(tipEndX, tipEndY)
+            arrowPath.lineTo(tipEndX - dx * barb - px * barb * 0.75f, tipEndY - dy * barb - py * barb * 0.75f)
+            canvas.drawPath(arrowPath, vecPaint)
+
+            val dotPaint = when {
+                isCurrent -> activeDotPaint
+                step.isFallbackCycleBreak -> cycleDotPaint
+                else -> tapDotPaint
+            }
+            canvas.drawCircle(tx, ty, if (isCurrent) 10f else 6f, dotPaint)
+
+            if (isCurrent || step.isFallbackCycleBreak || steps.size <= 50 || step.stepIndex <= 25) {
+                val label = step.stepIndex.toString()
+                val halfW = if (label.length >= 3) 22f else 17f
+                canvas.drawRoundRect(tx - halfW, ty - 30f, tx + halfW, ty - 8f, 7f, 7f, badgeBgPaint)
+                canvas.drawText(label, tx, ty - 12f, textPaint)
             }
         }
 

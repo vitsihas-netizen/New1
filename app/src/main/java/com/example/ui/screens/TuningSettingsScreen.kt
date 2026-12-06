@@ -127,7 +127,7 @@ fun TuningSettingsScreen(
                         label = "Delay Between Taps",
                         valueText = "${config.tapDelayMs} ms",
                         value = config.tapDelayMs.toFloat(),
-                        valueRange = 80f..500f,
+                        valueRange = 40f..350f,
                         testTag = "tap_delay_slider",
                         onValueChange = { v ->
                             onUpdateConfig { it.copy(tapDelayMs = v.roundToInt().toLong()) }
@@ -137,7 +137,7 @@ fun TuningSettingsScreen(
                         label = "Tap Press Duration",
                         valueText = "${config.tapDurationMs} ms",
                         value = config.tapDurationMs.toFloat(),
-                        valueRange = 20f..100f,
+                        valueRange = 15f..90f,
                         testTag = "tap_duration_slider",
                         onValueChange = { v ->
                             onUpdateConfig { it.copy(tapDurationMs = v.roundToInt().toLong()) }
@@ -147,9 +147,9 @@ fun TuningSettingsScreen(
             }
 
             item {
-                SettingsGroupCard(title = "Vision & Re-Verification") {
+                SettingsGroupCard(title = "Execution & Arrow Preview") {
                     Text(
-                        text = "Re-Capture & Verify Every N Taps",
+                        text = "Execution Mode",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -157,7 +157,7 @@ fun TuningSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(0 to "Smooth", 15 to "15", 20 to "20", 35 to "35").forEach { (valN, label) ->
+                        listOf(0 to "All-at-Once", 20 to "Wave 20", 40 to "Wave 40").forEach { (valN, label) ->
                             FilterChip(
                                 selected = config.reverifyEveryN == valN,
                                 onClick = { onUpdateConfig { it.copy(reverifyEveryN = valN) } },
@@ -170,8 +170,8 @@ fun TuningSettingsScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     SwitchRow(
-                        title = "Show Detection Dots & Overlay",
-                        subtitle = "Off by default for a clean screen. Turn on to show dashed crop box, dots, and step numbers.",
+                        title = "Always Show Arrow Overlay",
+                        subtitle = "Tapping Analyze always shows arrows for review. Turn on to keep them visible during idle too.",
                         checked = config.showDebugOverlay,
                         testTag = "debug_overlay_switch",
                         onCheckedChange = { checked ->
@@ -180,8 +180,8 @@ fun TuningSettingsScreen(
                     )
 
                     SwitchRow(
-                        title = "Auto-Continue Remaining Waves",
-                        subtitle = "Automatically re-scans after each batch until board is clear.",
+                        title = "Final Verification Sweep",
+                        subtitle = "After all arrows run, checks once to clear any leftover arrows.",
                         checked = config.autoContinueNextBatch,
                         testTag = "auto_continue_switch",
                         onCheckedChange = { checked ->

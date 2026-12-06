@@ -60,15 +60,15 @@ data class SolvePlan(
 )
 
 data class SolverConfig(
-    val tapDelayMs: Long = 150L,
-    val tapDurationMs: Long = 35L,
+    val tapDelayMs: Long = 85L,
+    val tapDurationMs: Long = 28L,
     val boxLeft: Float = 0.02f,
     val boxTop: Float = 0.16f,
     val boxRight: Float = 0.98f,
     val boxBottom: Float = 0.83f,
     val autoResizeBox: Boolean = true,
-    val darkThreshold: Int = 0, // 0 = auto Otsu
-    val reverifyEveryN: Int = 0, // 0 = smooth continuous pass
+    val darkThreshold: Int = 0, // 0 = auto adaptive
+    val reverifyEveryN: Int = 0, // 0 = seamless all-at-once pass
     val showDebugOverlay: Boolean = false,
     val autoContinueNextBatch: Boolean = true
 )
@@ -77,6 +77,11 @@ sealed class SolverState {
     data object Idle : SolverState()
     data object Capturing : SolverState()
     data object Analyzing : SolverState()
+    data class Analyzed(
+        val arrowCount: Int,
+        val unresolvedCount: Int,
+        val processingTimeMs: Long
+    ) : SolverState()
     data class Executing(
         val currentStep: Int,
         val totalSteps: Int,
