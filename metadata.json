@@ -1,0 +1,6 @@
+{
+  "name": "Arrow Solver",
+  "description": "Automated real-time screen analyzer and solver for directional arrow puzzle games using computer vision and Accessibility gestures.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

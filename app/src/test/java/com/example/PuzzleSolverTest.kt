@@ -1,0 +1,146 @@
+package com.example
+
+import com.example.model.Direction
+import com.example.model.SolverConfig
+import com.example.solver.PuzzleSolverEngine
+import com.example.vision.VisionProcessor
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.awt.BasicStroke
+import java.awt.Color
+import java.awt.Graphics2D
+import java.awt.RenderingHints
+import java.awt.geom.Path2D
+import java.awt.image.BufferedImage
+import java.io.File
+import javax.imageio.ImageIO
+
+class PuzzleSolverTest {
+
+    private val visionProcessor = VisionProcessor()
+    private val solverEngine = PuzzleSolverEngine()
+
+    @Test
+    fun `detects all directions and solves blocked dependency chain cleanly`() {
+        val img = BufferedImage(1080, 1920, BufferedImage.TYPE_INT_ARGB)
+        val g = img.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        g.color = Color.WHITE
+        g.fillRect(0, 0, 1080, 1920)
+        g.color = Color(12, 24, 56)
+        g.stroke = BasicStroke(6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+
+        // Arrow 1 (TOP-RIGHT): points RIGHT (unblocked)
+        drawArrow(g, listOf(680f to 600f, 860f to 600f), Direction.RIGHT, 22f)
+        // Arrow 2 (LEFT-TOP): points RIGHT directly into Arrow 1 -> blocked by Arrow 1
+        drawArrow(g, listOf(280f to 740f, 280f to 600f, 460f to 600f), Direction.RIGHT, 22f)
+        // Arrow 3 (BOTTOM-LEFT): points UP directly into Arrow 2 -> blocked by Arrow 2
+        drawArrow(g, listOf(280f to 1080f, 280f to 860f), Direction.UP, 22f)
+        // Arrow 4 (BOTTOM-RIGHT): points LEFT directly into Arrow 3 -> blocked by Arrow 3
+        drawArrow(g, listOf(640f to 1040f, 420f to 1040f), Direction.LEFT, 22f)
+        g.dispose()
+
+        val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
+        val config = SolverConfig(topCropPercent = 0.15f, bottomCropPercent = 0.85f)
+        val analysis = visionProcessor.analyzeFullImagePixels(pixels, img.width, img.height, config)
+        val plan = solverEngine.buildSolvePlan(analysis)
+
+        assertEquals(4, plan.arrows.size)
+        assertEquals(0, plan.unresolvedCount)
+        assertEquals(4, plan.orderedSteps.size)
+        assertTrue(plan.orderedSteps[0].arrow.headX > 800)
+        assertEquals(Direction.RIGHT, plan.orderedSteps[0].arrow.direction)
+        assertEquals(Direction.LEFT, plan.orderedSteps[3].arrow.direction)
+    }
+
+    @Test
+    fun `analyzes and solves real Level 69 screenshot with zero cycle breaks`() {
+        val candidates = listOf(
+            File("public/assets/aistudio/Screenshot_20261206-190635_045916e3.png"),
+            File("../public/assets/aistudio/Screenshot_20261206-190635_045916e3.png")
+        )
+        val file = candidates.firstOrNull { it.exists() } ?: return
+        val img = ImageIO.read(file)
+        requireNotNull(img) { "Failed to decode Level 69 screenshot" }
+
+        val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
+        val config = SolverConfig(
+            topCropPercent = 0.20f,
+            bottomCropPercent = 0.78f,
+            sideCropPercent = 0.02f
+        )
+        val analysis = visionProcessor.analyzeFullImagePixels(pixels, img.width, img.height, config)
+        val plan = solverEngine.buildSolvePlan(analysis)
+
+        assertEquals(179, plan.arrows.size)
+        assertEquals(0, plan.unresolvedCount)
+        assertEquals(179, plan.orderedSteps.size)
+        assertTrue("Processing exceeded 600ms: ${plan.processingTimeMs}ms", plan.processingTimeMs <= 600L)
+    }
+
+    @Test
+    fun `detects red damaged arrows and dark arrows while ignoring light grid dots`() {
+        val img = BufferedImage(1080, 1920, BufferedImage.TYPE_INT_ARGB)
+        val g = img.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        g.color = Color.WHITE
+        g.fillRect(0, 0, 1080, 1920)
+
+        // Draw faint grid dots (~220) across the board
+        g.color = Color(220, 226, 236)
+        for (y in 450..1400 step 40) {
+            for (x in 100..980 step 40) {
+                g.fillOval(x - 2, y - 2, 4, 4)
+            }
+        }
+
+        g.stroke = BasicStroke(6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        // Red damaged arrow pointing RIGHT (unblocked)
+        g.color = Color(239, 68, 68)
+        drawArrow(g, listOf(640f to 680f, 840f to 680f), Direction.RIGHT, 22f)
+
+        // Dark navy arrow pointing RIGHT (blocked by the red arrow)
+        g.color = Color(12, 24, 56)
+        drawArrow(g, listOf(300f to 800f, 300f to 680f, 480f to 680f), Direction.RIGHT, 22f)
+        g.dispose()
+
+        val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
+        val config = SolverConfig(topCropPercent = 0.17f, bottomCropPercent = 0.78f)
+        val analysis = visionProcessor.analyzeFullImagePixels(pixels, img.width, img.height, config)
+        val plan = solverEngine.buildSolvePlan(analysis)
+
+        assertEquals(2, plan.arrows.size)
+        assertEquals(0, plan.unresolvedCount)
+        assertEquals(0, plan.orderedSteps[0].layer)
+        assertEquals(1, plan.orderedSteps[1].layer)
+        assertTrue(plan.orderedSteps[0].arrow.headX > 780)
+    }
+
+    private fun drawArrow(
+        g: Graphics2D,
+        pts: List<Pair<Float, Float>>,
+        dir: Direction,
+        barb: Float
+    ) {
+        val path = Path2D.Float()
+        path.moveTo(pts[0].first.toDouble(), pts[0].second.toDouble())
+        for (i in 1 until pts.size) {
+            path.lineTo(pts[i].first.toDouble(), pts[i].second.toDouble())
+        }
+        g.draw(path)
+
+        val tipX = pts.last().first
+        val tipY = pts.last().second
+        val dx = dir.dx.toFloat()
+        val dy = dir.dy.toFloat()
+        val px = -dy
+        val py = dx
+        val head = Path2D.Float().apply {
+            moveTo((tipX - dx * barb + px * barb * 0.8f).toDouble(), (tipY - dy * barb + py * barb * 0.8f).toDouble())
+            lineTo(tipX.toDouble(), tipY.toDouble())
+            lineTo((tipX - dx * barb - px * barb * 0.8f).toDouble(), (tipY - dy * barb - py * barb * 0.8f).toDouble())
+        }
+        g.draw(head)
+    }
+}

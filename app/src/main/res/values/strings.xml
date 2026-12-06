@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Arrow Solver</string>
+    <string name="accessibility_service_label">Arrow Solver Auto-Tapper</string>
+    <string name="accessibility_service_description">Captures puzzle board frames on demand and dispatches automated tap gestures to solve directional arrow puzzles. You can pause or stop at any time.</string>
+    <string name="overlay_channel_name">Solver Overlay Controls</string>
+    <string name="overlay_channel_description">Keeps the floating solver control widget active while playing puzzle games.</string>
+    <string name="overlay_notification_title">Arrow Solver Overlay Active</string>
+    <string name="overlay_notification_text">Tap Play on the floating pill to analyze and solve.</string>
+</resources>
