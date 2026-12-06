@@ -50,9 +50,14 @@ object SolverController {
         private set
 
     @Volatile
+    var hiddenForCaptureSinceUptimeMs: Long = 0L
+        private set
+
+    @Volatile
     private var lastTapDispatchEndUptimeMs: Long = 0L
 
     private var accessibilityServiceRef: WeakReference<PuzzleSolverAccessibilityService>? = null
+    private var overlayServiceRef: WeakReference<FloatingOverlayService>? = null
     private var persistConfigCallback: ((SolverConfig) -> Unit)? = null
     private var controlBarPassThroughCallback: ((Boolean) -> Unit)? = null
 
@@ -64,7 +69,20 @@ object SolverController {
     fun detachAccessibilityService() {
         accessibilityServiceRef = null
         _accessibilityConnected.value = false
+        resetTransientOverlayFlags()
         _solverState.value = SolverState.Idle
+    }
+
+    fun attachOverlayService(service: FloatingOverlayService) {
+        overlayServiceRef = WeakReference(service)
+        _overlayRunning.value = true
+    }
+
+    fun detachOverlayService(service: FloatingOverlayService) {
+        if (overlayServiceRef?.get() === service || overlayServiceRef?.get() == null) {
+            overlayServiceRef = null
+            setOverlayRunning(false)
+        }
     }
 
     fun registerPersistCallback(callback: (SolverConfig) -> Unit) {
@@ -101,16 +119,40 @@ object SolverController {
         return (SystemClock.uptimeMillis() - lastTapDispatchEndUptimeMs) < 150L
     }
 
+    fun resetTransientOverlayFlags() {
+        _overlayHiddenForCapture.value = false
+        hiddenForCaptureSinceUptimeMs = 0L
+        isTapDispatchActive = false
+        setControlBarPassThrough(false)
+    }
+
     fun setOverlayRunning(running: Boolean) {
         _overlayRunning.value = running
         if (!running) {
             _isEditingBox.value = false
             _previewPlanVisible.value = false
+            resetTransientOverlayFlags()
             controlBarScreenRect = null
         }
     }
 
+    fun ensureOverlayAliveOrClearFlag(): Boolean {
+        val svc = overlayServiceRef?.get() ?: return false
+        resetTransientOverlayFlags()
+        svc.ensureOverlayVisible(recenter = false)
+        return true
+    }
+
+    fun recenterOrRevealOverlay(): Boolean {
+        val svc = overlayServiceRef?.get() ?: return false
+        _isEditingBox.value = false
+        resetTransientOverlayFlags()
+        svc.ensureOverlayVisible(recenter = true)
+        return true
+    }
+
     fun setOverlayHiddenForCapture(hidden: Boolean) {
+        hiddenForCaptureSinceUptimeMs = if (hidden) SystemClock.uptimeMillis() else 0L
         _overlayHiddenForCapture.value = hidden
     }
 
@@ -245,6 +287,7 @@ object SolverController {
     fun stopSolving() {
         _isEditingBox.value = false
         _previewPlanVisible.value = false
+        resetTransientOverlayFlags()
         accessibilityServiceRef?.get()?.stopSolving()
         _solverState.value = SolverState.Idle
     }

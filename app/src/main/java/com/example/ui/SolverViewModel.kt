@@ -135,6 +135,40 @@ class SolverViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun syncOverlayStateOnResume() {
+        refreshPermissions()
+        val ctx = getApplication<Application>()
+        if (SolverController.overlayRunning.value) {
+            if (!Settings.canDrawOverlays(ctx)) {
+                SolverController.setOverlayRunning(false)
+                return
+            }
+            if (!SolverController.ensureOverlayAliveOrClearFlag()) {
+                val intent = Intent(ctx, FloatingOverlayService::class.java)
+                    .setAction(FloatingOverlayService.ACTION_ENSURE_VISIBLE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ctx.startForegroundService(intent)
+                } else {
+                    ctx.startService(intent)
+                }
+            }
+        }
+    }
+
+    fun recenterOverlay() {
+        val ctx = getApplication<Application>()
+        if (!Settings.canDrawOverlays(ctx)) return
+        if (!SolverController.recenterOrRevealOverlay()) {
+            val intent = Intent(ctx, FloatingOverlayService::class.java)
+                .setAction(FloatingOverlayService.ACTION_RECENTER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(intent)
+            } else {
+                ctx.startService(intent)
+            }
+        }
+    }
+
     fun toggleOverlayService() {
         val ctx = getApplication<Application>()
         if (overlayRunning.value) {
@@ -142,6 +176,7 @@ class SolverViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             if (!Settings.canDrawOverlays(ctx)) return
             val intent = Intent(ctx, FloatingOverlayService::class.java)
+                .setAction(FloatingOverlayService.ACTION_RECENTER)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ctx.startForegroundService(intent)
             } else {
@@ -155,6 +190,7 @@ class SolverViewModel(application: Application) : AndroidViewModel(application) 
         if (!Settings.canDrawOverlays(ctx)) return false
         if (!overlayRunning.value) {
             val intent = Intent(ctx, FloatingOverlayService::class.java)
+                .setAction(FloatingOverlayService.ACTION_ENSURE_VISIBLE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ctx.startForegroundService(intent)
             } else {

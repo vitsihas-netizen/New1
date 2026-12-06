@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -69,6 +70,7 @@ fun DashboardScreen(
     onRequestAccessibilityPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onToggleOverlay: () -> Unit,
+    onRecenterOverlay: () -> Unit,
     onOpenPracticeLab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -90,6 +92,7 @@ fun DashboardScreen(
                     solverState = solverState,
                     config = config,
                     onToggleOverlay = onToggleOverlay,
+                    onRecenterOverlay = onRecenterOverlay,
                     onOpenPracticeLab = onOpenPracticeLab
                 )
             }
@@ -167,6 +170,7 @@ private fun HeroEngineCard(
     solverState: SolverState,
     config: SolverConfig,
     onToggleOverlay: () -> Unit,
+    onRecenterOverlay: () -> Unit,
     onOpenPracticeLab: () -> Unit
 ) {
     val (statusColor, statusLabel) = when (solverState) {
@@ -250,6 +254,31 @@ private fun HeroEngineCard(
                 testTag = "launch_overlay_button",
                 onClick = onToggleOverlay
             )
+
+            AnimatedVisibility(visible = overlayRunning) {
+                OutlinedButton(
+                    onClick = onRecenterOverlay,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("recenter_overlay_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.55f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CenterFocusStrong,
+                        contentDescription = null,
+                        tint = CyanPulse,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Bring Floating Bar to Front",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CyanPulse
+                    )
+                }
+            }
 
             OutlinedButton(
                 onClick = onOpenPracticeLab,

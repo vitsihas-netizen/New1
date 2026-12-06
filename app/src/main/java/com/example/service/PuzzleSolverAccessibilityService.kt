@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 class PuzzleSolverAccessibilityService : AccessibilityService() {
@@ -531,14 +532,13 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
         livePopupDetectedReason = null
         activeJob?.cancel()
         activeJob = null
-        SolverController.setControlBarPassThrough(false)
-        SolverController.markTapDispatchActive(false)
+        SolverController.resetTransientOverlayFlags()
         SolverController.updateState(SolverState.Idle)
     }
 
     private suspend fun checkVisualPopupFast(): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        val bmp = takeScreenshotBitmap() ?: return null
+        val bmp = takeScreenshotBitmap(timeoutMs = 1100L) ?: return null
         val excluded = SolverController.controlBarScreenRect
         return try {
             withContext(Dispatchers.Default) {
@@ -556,38 +556,40 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
         SolverController.setOverlayHiddenForCapture(true)
         delay(135L)
         return try {
-            takeScreenshotBitmap()
+            takeScreenshotBitmap(timeoutMs = 1800L)
         } finally {
             SolverController.setOverlayHiddenForCapture(false)
         }
     }
 
-    private suspend fun takeScreenshotBitmap(): Bitmap? {
+    private suspend fun takeScreenshotBitmap(timeoutMs: Long = 1800L): Bitmap? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        return suspendCancellableCoroutine { cont ->
-            takeScreenshot(
-                Display.DEFAULT_DISPLAY,
-                mainExecutor,
-                object : TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: ScreenshotResult) {
-                        val buffer = screenshot.hardwareBuffer
-                        try {
-                            val hwBitmap = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
-                            val softBitmap = hwBitmap?.copy(Bitmap.Config.ARGB_8888, false)
-                            hwBitmap?.recycle()
-                            if (cont.isActive) cont.resume(softBitmap)
-                        } catch (_: Throwable) {
+        return withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            val buffer = screenshot.hardwareBuffer
+                            try {
+                                val hwBitmap = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                                val softBitmap = hwBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                                hwBitmap?.recycle()
+                                if (cont.isActive) cont.resume(softBitmap) else softBitmap?.recycle()
+                            } catch (_: Throwable) {
+                                if (cont.isActive) cont.resume(null)
+                            } finally {
+                                buffer.close()
+                            }
+                        }
+
+                        override fun onFailure(errorCode: Int) {
                             if (cont.isActive) cont.resume(null)
-                        } finally {
-                            buffer.close()
                         }
                     }
-
-                    override fun onFailure(errorCode: Int) {
-                        if (cont.isActive) cont.resume(null)
-                    }
-                }
-            )
+                )
+            }
         }
     }
 

@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        viewModel.refreshPermissions()
+        viewModel.syncOverlayStateOnResume()
     }
 }
 
@@ -221,6 +221,7 @@ fun ArrowSolverApp(
                             }
                         },
                         onToggleOverlay = { viewModel.toggleOverlayService() },
+                        onRecenterOverlay = { viewModel.recenterOverlay() },
                         onOpenPracticeLab = { selectedTabIndex = 1 }
                     )
 

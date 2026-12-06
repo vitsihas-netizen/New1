@@ -22,7 +22,7 @@ class DebugBoardOverlayView(context: Context) : View(context) {
     }
 
     private val arrowVectorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(235, 16, 185, 129) // bright emerald green
+        color = Color.argb(185, 16, 185, 129) // bright emerald green
         style = Paint.Style.STROKE
         strokeWidth = 4.5f
         strokeCap = Paint.Cap.ROUND
@@ -30,7 +30,7 @@ class DebugBoardOverlayView(context: Context) : View(context) {
     }
 
     private val cycleVectorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(240, 245, 158, 11) // amber warning for blocked/cycle
+        color = Color.argb(190, 245, 158, 11) // amber warning for blocked/cycle
         style = Paint.Style.STROKE
         strokeWidth = 4.5f
         strokeCap = Paint.Cap.ROUND
@@ -38,7 +38,7 @@ class DebugBoardOverlayView(context: Context) : View(context) {
     }
 
     private val activeVectorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(255, 34, 211, 238) // cyan highlight
+        color = Color.argb(195, 34, 211, 238) // cyan highlight
         style = Paint.Style.STROKE
         strokeWidth = 5.5f
         strokeCap = Paint.Cap.ROUND
@@ -46,27 +46,27 @@ class DebugBoardOverlayView(context: Context) : View(context) {
     }
 
     private val tapDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(245, 16, 185, 129)
+        color = Color.argb(185, 16, 185, 129)
         style = Paint.Style.FILL
     }
 
     private val cycleDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(245, 245, 158, 11)
+        color = Color.argb(190, 245, 158, 11)
         style = Paint.Style.FILL
     }
 
     private val activeDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(255, 34, 211, 238)
+        color = Color.argb(195, 34, 211, 238)
         style = Paint.Style.FILL
     }
 
     private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(215, 11, 19, 43)
+        color = Color.argb(175, 11, 19, 43)
         style = Paint.Style.FILL
     }
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+        color = Color.argb(195, 255, 255, 255)
         textSize = 21f
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true

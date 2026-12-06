@@ -6,31 +6,42 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
+import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.model.BoardRect
 import com.example.model.SolverState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -38,11 +49,16 @@ class FloatingOverlayService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.example.action.STOP_OVERLAY"
+        const val ACTION_ENSURE_VISIBLE = "com.example.action.ENSURE_VISIBLE"
+        const val ACTION_RECENTER = "com.example.action.RECENTER"
         private const val CHANNEL_ID = "arrow_solver_overlay"
         private const val NOTIFICATION_ID = 4101
+        private const val WATCHDOG_INTERVAL_MS = 2000L
+        private const val MAX_HIDDEN_FOR_CAPTURE_MS = 2500L
     }
 
     private lateinit var windowManager: WindowManager
+    private var displayManager: DisplayManager? = null
     private var controlBarView: LinearLayout? = null
     private var controlBarParams: WindowManager.LayoutParams? = null
     private var expandedPanel: LinearLayout? = null
@@ -50,8 +66,11 @@ class FloatingOverlayService : Service() {
     private var minimizedStatusView: TextView? = null
 
     private var debugOverlayView: DebugBoardOverlayView? = null
+    private var debugOverlayParams: WindowManager.LayoutParams? = null
     private var boxEditorView: BoxEditorOverlayView? = null
+    private var boxEditorParams: WindowManager.LayoutParams? = null
     private var boxActionBarView: LinearLayout? = null
+    private var boxActionBarParams: WindowManager.LayoutParams? = null
     private var statusTextView: TextView? = null
     private var analyzeButton: TextView? = null
     private var runPauseButton: TextView? = null
@@ -64,19 +83,32 @@ class FloatingOverlayService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            serviceScope.launch {
+                ensureOverlayVisible(recenter = false)
+            }
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        displayManager = getSystemService(DISPLAY_SERVICE) as? DisplayManager
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
+        startForegroundCompat()
         setupOverlays()
+        runCatching { displayManager?.registerDisplayListener(displayListener, null) }
         SolverController.registerControlBarPassThrough { passThrough ->
             setControlBarTouchable(!passThrough)
         }
         observeControllerState()
-        SolverController.setOverlayRunning(true)
+        startWatchdogLoop()
+        SolverController.attachOverlayService(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -85,18 +117,41 @@ class FloatingOverlayService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        startForegroundCompat()
+        val recenter = intent?.action == ACTION_RECENTER
+        ensureOverlayVisible(recenter = recenter)
         return START_STICKY
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        ensureOverlayVisible(recenter = false)
+    }
+
     override fun onDestroy() {
+        runCatching { displayManager?.unregisterDisplayListener(displayListener) }
         SolverController.registerControlBarPassThrough(null)
-        SolverController.setOverlayRunning(false)
+        SolverController.detachOverlayService(this)
         serviceScope.cancel()
-        controlBarView?.let { runCatching { windowManager.removeView(it) } }
-        debugOverlayView?.let { runCatching { windowManager.removeView(it) } }
-        boxEditorView?.let { runCatching { windowManager.removeView(it) } }
-        boxActionBarView?.let { runCatching { windowManager.removeView(it) } }
+        controlBarView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        debugOverlayView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        boxEditorView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        boxActionBarView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        controlBarView = null
+        debugOverlayView = null
+        boxEditorView = null
+        boxActionBarView = null
         super.onDestroy()
+    }
+
+    private fun startForegroundCompat() {
+        val notification = buildNotification()
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
     }
 
     private fun setControlBarTouchable(touchable: Boolean) {
@@ -160,7 +215,8 @@ class FloatingOverlayService : Service() {
             }
         }
         debugOverlayView = debugView
-        windowManager.addView(debugView, debugParams)
+        debugOverlayParams = debugParams
+        runCatching { windowManager.addView(debugView, debugParams) }
 
         // 2. Interactive Box Editor overlay (GONE unless user opens Box mode)
         val boxView = BoxEditorOverlayView(this) { left, top, right, bottom ->
@@ -185,7 +241,8 @@ class FloatingOverlayService : Service() {
             }
         }
         boxEditorView = boxView
-        windowManager.addView(boxView, boxParams)
+        boxEditorParams = boxParams
+        runCatching { windowManager.addView(boxView, boxParams) }
 
         // 3. Box Editor floating bottom action bar (Auto-Fit / Done / Analyze)
         val boxBar = buildBoxActionBar().apply {
@@ -202,7 +259,8 @@ class FloatingOverlayService : Service() {
             y = dp(24)
         }
         boxActionBarView = boxBar
-        windowManager.addView(boxBar, boxBarParams)
+        boxActionBarParams = boxBarParams
+        runCatching { windowManager.addView(boxBar, boxBarParams) }
 
         // 4. Draggable floating control hub (supports Expanded + Minimized states)
         val rootHub = buildControlHub()
@@ -215,15 +273,16 @@ class FloatingOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(16)
-            y = dp(48)
+            y = dp(24)
         }
         controlBarParams = pillParams
         attachDragListener(rootHub, pillParams)
         rootHub.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            clampControlBarPosition(recenter = false)
             publishControlBarBounds()
         }
         controlBarView = rootHub
-        windowManager.addView(rootHub, pillParams)
+        runCatching { windowManager.addView(rootHub, pillParams) }
     }
 
     private fun buildBoxActionBar(): LinearLayout {
@@ -449,10 +508,8 @@ class FloatingOverlayService : Service() {
             setPadding(dp(10), dp(6), dp(12), dp(6))
             elevation = dp(10).toFloat()
             visibility = View.GONE
-            setOnClickListener {
-                if (SolverController.shouldIgnoreOverlayClick()) return@setOnClickListener
-                setMinimized(false)
-            }
+            isClickable = false
+            isFocusable = false
         }
         val chipIcon = ImageView(this).apply {
             setImageResource(com.example.R.drawable.ic_overlay_box)
@@ -483,7 +540,10 @@ class FloatingOverlayService : Service() {
         isMinimized = minimized
         expandedPanel?.visibility = if (minimized) View.GONE else View.VISIBLE
         minimizedChip?.visibility = if (minimized) View.VISIBLE else View.GONE
-        controlBarView?.post { publishControlBarBounds() }
+        controlBarView?.post {
+            clampControlBarPosition(recenter = false)
+            publishControlBarBounds()
+        }
     }
 
     private fun createPillTextButton(
@@ -587,7 +647,7 @@ class FloatingOverlayService : Service() {
                     if (moved) {
                         params.x = initialX + dx.toInt()
                         params.y = initialY + dy.toInt()
-                        runCatching { windowManager.updateViewLayout(view, params) }
+                        clampControlBarPosition(recenter = false, forceUpdate = true)
                         publishControlBarBounds()
                     }
                     true
@@ -598,10 +658,128 @@ class FloatingOverlayService : Service() {
                             setMinimized(false)
                         }
                     }
+                    clampControlBarPosition(recenter = false)
                     publishControlBarBounds()
                     true
                 }
                 else -> false
+            }
+        }
+    }
+
+    fun ensureOverlayVisible(recenter: Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            serviceScope.launch { ensureOverlayVisible(recenter) }
+            return
+        }
+        ensureOverlaysAttached()
+        if (recenter) {
+            setMinimized(false)
+            SolverController.resetTransientOverlayFlags()
+        } else {
+            val hiddenSince = SolverController.hiddenForCaptureSinceUptimeMs
+            if (SolverController.overlayHiddenForCapture.value &&
+                hiddenSince > 0L &&
+                (SystemClock.uptimeMillis() - hiddenSince) > MAX_HIDDEN_FOR_CAPTURE_MS
+            ) {
+                SolverController.setOverlayHiddenForCapture(false)
+            }
+        }
+        if (!SolverController.isTapDispatchActive && isPassThroughActive) {
+            setControlBarTouchable(true)
+        }
+        if (!SolverController.overlayHiddenForCapture.value && !SolverController.isEditingBox.value) {
+            controlBarView?.visibility = View.VISIBLE
+            controlBarView?.alpha = 1f
+            clampControlBarPosition(recenter = recenter, forceUpdate = recenter)
+            controlBarView?.post { publishControlBarBounds() }
+        }
+    }
+
+    private fun ensureOverlaysAttached() {
+        val dv = debugOverlayView
+        val dpParams = debugOverlayParams
+        val bv = boxEditorView
+        val bpParams = boxEditorParams
+        val bab = boxActionBarView
+        val babParams = boxActionBarParams
+        val cb = controlBarView
+        val cbParams = controlBarParams
+        if (dv == null || dpParams == null || bv == null || bpParams == null ||
+            bab == null || babParams == null || cb == null || cbParams == null
+        ) {
+            setupOverlays()
+            return
+        }
+        if (!dv.isAttachedToWindow) runCatching { windowManager.addView(dv, dpParams) }
+        if (!bv.isAttachedToWindow) runCatching { windowManager.addView(bv, bpParams) }
+        if (!bab.isAttachedToWindow) runCatching { windowManager.addView(bab, babParams) }
+        if (!cb.isAttachedToWindow) runCatching { windowManager.addView(cb, cbParams) }
+    }
+
+    private fun currentDisplayBounds(): Pair<Int, Int> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val metrics = windowManager.currentWindowMetrics
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            )
+            val w = (metrics.bounds.width() - insets.left - insets.right).coerceAtLeast(320)
+            val h = (metrics.bounds.height() - insets.top - insets.bottom).coerceAtLeast(320)
+            w to h
+        } else {
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getMetrics(dm)
+            dm.widthPixels.coerceAtLeast(320) to dm.heightPixels.coerceAtLeast(320)
+        }
+    }
+
+    private fun clampControlBarPosition(recenter: Boolean, forceUpdate: Boolean = false) {
+        val view = controlBarView ?: return
+        val params = controlBarParams ?: return
+        val (availW, availH) = currentDisplayBounds()
+        val viewW = (if (view.width > 0) view.width else view.measuredWidth).takeIf { it > 0 } ?: dp(220)
+        val viewH = (if (view.height > 0) view.height else view.measuredHeight).takeIf { it > 0 } ?: dp(84)
+        val pad = dp(8)
+        val maxX = (availW - viewW - pad).coerceAtLeast(pad)
+        val maxY = (availH - viewH - pad).coerceAtLeast(pad)
+        val targetX = if (recenter) dp(16).coerceIn(pad, maxX) else params.x.coerceIn(pad, maxX)
+        val targetY = if (recenter) dp(24).coerceIn(pad, maxY) else params.y.coerceIn(pad, maxY)
+        val changed = params.x != targetX || params.y != targetY
+        params.x = targetX
+        params.y = targetY
+        if ((changed || forceUpdate) && view.isAttachedToWindow) {
+            runCatching { windowManager.updateViewLayout(view, params) }
+        }
+    }
+
+    private fun startWatchdogLoop() {
+        serviceScope.launch {
+            while (isActive) {
+                delay(WATCHDOG_INTERVAL_MS)
+                runCatching {
+                    val hiddenSince = SolverController.hiddenForCaptureSinceUptimeMs
+                    if (SolverController.overlayHiddenForCapture.value &&
+                        hiddenSince > 0L &&
+                        (SystemClock.uptimeMillis() - hiddenSince) > MAX_HIDDEN_FOR_CAPTURE_MS
+                    ) {
+                        SolverController.setOverlayHiddenForCapture(false)
+                    }
+                    if (!SolverController.isTapDispatchActive && isPassThroughActive) {
+                        setControlBarTouchable(true)
+                    }
+                    ensureOverlaysAttached()
+                    if (!SolverController.overlayHiddenForCapture.value && !SolverController.isEditingBox.value) {
+                        if (controlBarView?.visibility != View.VISIBLE) {
+                            controlBarView?.visibility = View.VISIBLE
+                        }
+                        if (controlBarView?.alpha != 1f) {
+                            controlBarView?.alpha = 1f
+                        }
+                        clampControlBarPosition(recenter = false)
+                        publishControlBarBounds()
+                    }
+                }
             }
         }
     }
@@ -626,18 +804,20 @@ class FloatingOverlayService : Service() {
                     previewVisible = values[5] as Boolean
                 )
             }.collect { (state, hidden, plan, config, editingBox, previewVisible) ->
-                if (hidden) {
-                    controlBarView?.visibility = View.INVISIBLE
-                    debugOverlayView?.visibility = View.INVISIBLE
-                    boxEditorView?.visibility = View.INVISIBLE
-                    boxActionBarView?.visibility = View.INVISIBLE
-                    SolverController.updateControlBarBounds(null)
-                } else if (editingBox) {
-                    controlBarView?.visibility = View.GONE
-                    debugOverlayView?.visibility = View.GONE
-                    boxEditorView?.visibility = View.VISIBLE
-                    boxActionBarView?.visibility = View.VISIBLE
-                    SolverController.updateControlBarBounds(null)
+                try {
+                    ensureOverlaysAttached()
+                    if (hidden) {
+                        controlBarView?.visibility = View.INVISIBLE
+                        debugOverlayView?.visibility = View.INVISIBLE
+                        boxEditorView?.visibility = View.INVISIBLE
+                        boxActionBarView?.visibility = View.INVISIBLE
+                        SolverController.updateControlBarBounds(null)
+                    } else if (editingBox) {
+                        controlBarView?.visibility = View.GONE
+                        debugOverlayView?.visibility = View.GONE
+                        boxEditorView?.visibility = View.VISIBLE
+                        boxActionBarView?.visibility = View.VISIBLE
+                        SolverController.updateControlBarBounds(null)
                     boxEditorView?.updateBox(
                         left = config.boxLeft,
                         top = config.boxTop,
@@ -647,11 +827,15 @@ class FloatingOverlayService : Service() {
                     )
                 } else {
                     controlBarView?.visibility = View.VISIBLE
+                    controlBarView?.alpha = 1f
                     boxEditorView?.visibility = View.GONE
                     boxActionBarView?.visibility = View.GONE
                     val showArrows = (previewVisible || config.showDebugOverlay) && plan != null
                     debugOverlayView?.visibility = if (showArrows) View.VISIBLE else View.GONE
-                    controlBarView?.post { publishControlBarBounds() }
+                    controlBarView?.post {
+                        clampControlBarPosition(recenter = false)
+                        publishControlBarBounds()
+                    }
                 }
 
                 val currentStep = (state as? SolverState.Executing)?.currentStep ?: -1
@@ -712,12 +896,17 @@ class FloatingOverlayService : Service() {
                         runPauseButton?.text = "▶ Run"
                         analyzeButton?.isEnabled = true
                     }
-                    is SolverState.Error -> {
-                        statusTextView?.text = "Retry"
-                        minimizedStatusView?.text = "Error"
-                        runPauseButton?.text = "▶ Run"
-                        analyzeButton?.isEnabled = true
+                        is SolverState.Error -> {
+                            statusTextView?.text = "Retry"
+                            minimizedStatusView?.text = "Error"
+                            runPauseButton?.text = "▶ Run"
+                            analyzeButton?.isEnabled = true
+                        }
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // Keep state collector alive across transient WindowManager transitions
                 }
             }
         }
