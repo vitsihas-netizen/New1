@@ -562,11 +562,11 @@ private fun AnnotatedPlanOverlay(
         val sx = size.width / bitmapWidth.toFloat()
         val sy = size.height / bitmapHeight.toFloat()
 
-        // Draw configured ROI crop rectangle
-        val rLeft = size.width * config.sideCropPercent
-        val rRight = size.width * (1f - config.sideCropPercent)
-        val rTop = size.height * config.topCropPercent
-        val rBottom = size.height * config.bottomCropPercent
+        // Draw active ROI box (auto-fitted from plan if available, else configured box)
+        val rLeft = if (plan != null && plan.roiWidth > 0) plan.roiLeft * sx else size.width * config.boxLeft
+        val rRight = if (plan != null && plan.roiWidth > 0) (plan.roiLeft + plan.roiWidth) * sx else size.width * config.boxRight
+        val rTop = if (plan != null && plan.roiHeight > 0) plan.roiTop * sy else size.height * config.boxTop
+        val rBottom = if (plan != null && plan.roiHeight > 0) (plan.roiTop + plan.roiHeight) * sy else size.height * config.boxBottom
 
         drawRect(
             color = CyanPulse.copy(alpha = 0.85f),

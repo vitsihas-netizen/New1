@@ -53,15 +53,19 @@ data class SolvePlan(
     val roiTop: Int,
     val roiWidth: Int,
     val roiHeight: Int,
-    val boardBounds: BoardRect
+    val boardBounds: BoardRect,
+    val popupReason: String? = null,
+    val redHeartPixels: Int = 0
 )
 
 data class SolverConfig(
     val tapDelayMs: Long = 260L,
     val tapDurationMs: Long = 35L,
-    val topCropPercent: Float = 0.17f,
-    val bottomCropPercent: Float = 0.78f,
-    val sideCropPercent: Float = 0.02f,
+    val boxLeft: Float = 0.02f,
+    val boxTop: Float = 0.16f,
+    val boxRight: Float = 0.98f,
+    val boxBottom: Float = 0.83f,
+    val autoResizeBox: Boolean = true,
     val darkThreshold: Int = 0, // 0 = auto Otsu
     val reverifyEveryN: Int = 20, // 0 = disabled
     val showDebugOverlay: Boolean = false,

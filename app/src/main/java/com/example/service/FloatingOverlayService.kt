@@ -42,8 +42,11 @@ class FloatingOverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private var controlBarView: LinearLayout? = null
     private var debugOverlayView: DebugBoardOverlayView? = null
+    private var boxEditorView: BoxEditorOverlayView? = null
+    private var boxActionBarView: LinearLayout? = null
     private var statusTextView: TextView? = null
     private var playPauseButton: ImageButton? = null
+    private var autoFitStatusView: TextView? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -73,6 +76,8 @@ class FloatingOverlayService : Service() {
         serviceScope.cancel()
         controlBarView?.let { runCatching { windowManager.removeView(it) } }
         debugOverlayView?.let { runCatching { windowManager.removeView(it) } }
+        boxEditorView?.let { runCatching { windowManager.removeView(it) } }
+        boxActionBarView?.let { runCatching { windowManager.removeView(it) } }
         super.onDestroy()
     }
 
@@ -84,8 +89,10 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-        // 1. Non-touchable debug visualization layer
-        val debugView = DebugBoardOverlayView(this)
+        // 1. Non-touchable debug visualization layer (hidden unless showDebugOverlay == true)
+        val debugView = DebugBoardOverlayView(this).apply {
+            visibility = View.GONE
+        }
         val debugParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -98,7 +105,41 @@ class FloatingOverlayService : Service() {
         debugOverlayView = debugView
         windowManager.addView(debugView, debugParams)
 
-        // 2. Draggable floating control pill
+        // 2. Interactive Box Editor overlay (GONE unless user opens Set Box mode)
+        val boxView = BoxEditorOverlayView(this) { left, top, right, bottom ->
+            SolverController.updateManualBox(left, top, right, bottom)
+        }.apply {
+            visibility = View.GONE
+        }
+        val boxParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        boxEditorView = boxView
+        windowManager.addView(boxView, boxParams)
+
+        // 3. Box Editor floating bottom action bar (Auto-Fit / Done / Solve)
+        val boxBar = buildBoxActionBar().apply {
+            visibility = View.GONE
+        }
+        val boxBarParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(24)
+        }
+        boxActionBarView = boxBar
+        windowManager.addView(boxBar, boxBarParams)
+
+        // 4. Draggable floating control pill
         val pill = buildControlPill()
         val pillParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -114,6 +155,86 @@ class FloatingOverlayService : Service() {
         attachDragListener(pill, pillParams)
         controlBarView = pill
         windowManager.addView(pill, pillParams)
+    }
+
+    private fun buildBoxActionBar(): LinearLayout {
+        val bg = GradientDrawable().apply {
+            setColor(Color.argb(242, 11, 19, 43))
+            cornerRadius = dp(26).toFloat()
+            setStroke(dp(1), Color.argb(200, 34, 211, 238))
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = bg
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            elevation = dp(10).toFloat()
+        }
+
+        val autoFitBtn = createPillTextButton(
+            label = "Auto-Fit",
+            bgColor = Color.argb(45, 34, 211, 238),
+            textColor = Color.rgb(34, 211, 238)
+        ) {
+            autoFitStatusView?.text = "Fitting…"
+            SolverController.updateConfigAndPersist { it.copy(autoResizeBox = true) }
+            SolverController.requestAutoFitBox { ok ->
+                autoFitStatusView?.text = if (ok) "Auto-Fit" else "Auto-Fit"
+            }
+        }
+        autoFitStatusView = autoFitBtn
+        container.addView(autoFitBtn)
+
+        val doneBtn = createPillTextButton(
+            label = "Done",
+            bgColor = Color.argb(40, 148, 163, 184),
+            textColor = Color.WHITE
+        ) {
+            SolverController.closeBoxEditor()
+        }
+        container.addView(doneBtn)
+
+        val solveBtn = createPillTextButton(
+            label = "Solve",
+            bgColor = Color.rgb(16, 185, 129),
+            textColor = Color.rgb(6, 11, 24)
+        ) {
+            SolverController.startOrResumeSolving()
+        }
+        container.addView(solveBtn)
+
+        return container
+    }
+
+    private fun createPillTextButton(
+        label: String,
+        bgColor: Int,
+        textColor: Int,
+        onClick: () -> Unit
+    ): TextView {
+        val bg = GradientDrawable().apply {
+            setColor(bgColor)
+            cornerRadius = dp(18).toFloat()
+        }
+        return TextView(this).apply {
+            text = label
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = bg
+            gravity = Gravity.CENTER
+            minHeight = dp(40)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            }
+            setOnClickListener { onClick() }
+        }
     }
 
     private fun buildControlPill(): LinearLayout {
@@ -155,18 +276,18 @@ class FloatingOverlayService : Service() {
         statusTextView = statusTv
         container.addView(statusTv)
 
-        val scanBtn = createActionButton(
-            iconRes = android.R.drawable.ic_menu_search,
-            tintColor = Color.rgb(148, 163, 184),
-            contentDesc = "Scan board"
+        val boxBtn = createActionButton(
+            iconRes = com.example.R.drawable.ic_overlay_box,
+            tintColor = Color.rgb(34, 211, 238),
+            contentDesc = "Set board box"
         ) {
-            SolverController.scanBoardOnly()
+            SolverController.openBoxEditor()
         }
-        container.addView(scanBtn)
+        container.addView(boxBtn)
 
         val playBtn = createActionButton(
             iconRes = android.R.drawable.ic_media_play,
-            tintColor = Color.rgb(34, 211, 238),
+            tintColor = Color.rgb(16, 185, 129),
             contentDesc = "Start or pause solving"
         ) {
             SolverController.startOrResumeSolving()
@@ -247,12 +368,34 @@ class FloatingOverlayService : Service() {
                 SolverController.solverState,
                 SolverController.overlayHiddenForCapture,
                 SolverController.lastSolvePlan,
-                SolverController.config
-            ) { state, hiddenForCapture, plan, config ->
-                QuadState(state, hiddenForCapture, plan, config.showDebugOverlay)
-            }.collect { (state, hidden, plan, showDebug) ->
-                controlBarView?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
-                debugOverlayView?.visibility = if (hidden || !showDebug) View.INVISIBLE else View.VISIBLE
+                SolverController.config,
+                SolverController.isEditingBox
+            ) { state, hiddenForCapture, plan, config, editingBox ->
+                OverlayUiSnapshot(state, hiddenForCapture, plan, config, editingBox)
+            }.collect { (state, hidden, plan, config, editingBox) ->
+                if (hidden) {
+                    controlBarView?.visibility = View.INVISIBLE
+                    debugOverlayView?.visibility = View.INVISIBLE
+                    boxEditorView?.visibility = View.INVISIBLE
+                    boxActionBarView?.visibility = View.INVISIBLE
+                } else if (editingBox) {
+                    controlBarView?.visibility = View.GONE
+                    debugOverlayView?.visibility = View.GONE
+                    boxEditorView?.visibility = View.VISIBLE
+                    boxActionBarView?.visibility = View.VISIBLE
+                    boxEditorView?.updateBox(
+                        left = config.boxLeft,
+                        top = config.boxTop,
+                        right = config.boxRight,
+                        bottom = config.boxBottom,
+                        autoResize = config.autoResizeBox
+                    )
+                } else {
+                    controlBarView?.visibility = View.VISIBLE
+                    boxEditorView?.visibility = View.GONE
+                    boxActionBarView?.visibility = View.GONE
+                    debugOverlayView?.visibility = if (config.showDebugOverlay) View.VISIBLE else View.GONE
+                }
 
                 val currentStep = (state as? SolverState.Executing)?.currentStep ?: -1
                 debugOverlayView?.updatePlan(plan, currentStep)
@@ -273,7 +416,14 @@ class FloatingOverlayService : Service() {
                         playPauseButton?.setImageResource(android.R.drawable.ic_media_pause)
                     }
                     is SolverState.Paused -> {
-                        statusTextView?.text = "Paused (${state.totalSteps})"
+                        val pausedText = if (state.reason.contains("lives", ignoreCase = true) ||
+                            state.reason.contains("Popup", ignoreCase = true)
+                        ) {
+                            "0 Hearts"
+                        } else {
+                            "Paused (${state.totalSteps})"
+                        }
+                        statusTextView?.text = pausedText
                         playPauseButton?.setImageResource(android.R.drawable.ic_media_play)
                     }
                     is SolverState.Completed -> {
@@ -289,11 +439,12 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private data class QuadState(
+    private data class OverlayUiSnapshot(
         val state: SolverState,
         val hidden: Boolean,
         val plan: com.example.model.SolvePlan?,
-        val showDebug: Boolean
+        val config: com.example.model.SolverConfig,
+        val editingBox: Boolean
     )
 
     private fun createNotificationChannel() {

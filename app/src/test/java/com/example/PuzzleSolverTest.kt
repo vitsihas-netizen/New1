@@ -42,7 +42,7 @@ class PuzzleSolverTest {
         g.dispose()
 
         val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
-        val config = SolverConfig(topCropPercent = 0.15f, bottomCropPercent = 0.85f)
+        val config = SolverConfig(boxTop = 0.15f, boxBottom = 0.85f, autoResizeBox = false)
         val analysis = visionProcessor.analyzeFullImagePixels(pixels, img.width, img.height, config)
         val plan = solverEngine.buildSolvePlan(analysis)
 
@@ -55,7 +55,7 @@ class PuzzleSolverTest {
     }
 
     @Test
-    fun `analyzes and solves real Level 69 screenshot with zero cycle breaks`() {
+    fun `analyzes and solves real Level 69 screenshot with auto-resize and zero cycle breaks`() {
         val candidates = listOf(
             File("public/assets/aistudio/Screenshot_20261206-190635_045916e3.png"),
             File("../public/assets/aistudio/Screenshot_20261206-190635_045916e3.png")
@@ -65,14 +65,11 @@ class PuzzleSolverTest {
         requireNotNull(img) { "Failed to decode Level 69 screenshot" }
 
         val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
-        val config = SolverConfig(
-            topCropPercent = 0.20f,
-            bottomCropPercent = 0.78f,
-            sideCropPercent = 0.02f
-        )
+        val config = SolverConfig(autoResizeBox = true)
         val analysis = visionProcessor.analyzeFullImagePixels(pixels, img.width, img.height, config)
         val plan = solverEngine.buildSolvePlan(analysis)
 
+        assertEquals(null, plan.popupReason)
         assertEquals(179, plan.arrows.size)
         assertEquals(0, plan.unresolvedCount)
         assertEquals(179, plan.orderedSteps.size)
@@ -106,7 +103,7 @@ class PuzzleSolverTest {
         g.dispose()
 
         val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
-        val config = SolverConfig(topCropPercent = 0.17f, bottomCropPercent = 0.78f)
+        val config = SolverConfig(autoResizeBox = true)
         val analysis = visionProcessor.analyzeFullImagePixels(pixels, img.width, img.height, config)
         val plan = solverEngine.buildSolvePlan(analysis)
 
@@ -115,6 +112,41 @@ class PuzzleSolverTest {
         assertEquals(0, plan.orderedSteps[0].layer)
         assertEquals(1, plan.orderedSteps[1].layer)
         assertTrue(plan.orderedSteps[0].arrow.headX > 780)
+    }
+
+    @Test
+    fun `auto-resizes Level 70 tall Expert board cleanly without false popup`() {
+        val l70 = File("../public/assets/aistudio/Screenshot_20261207-013655_5eb3deee.png")
+            .takeIf { it.exists() } ?: File("public/assets/aistudio/Screenshot_20261207-013655_5eb3deee.png")
+        if (!l70.exists()) return
+        val img = ImageIO.read(l70)
+        val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
+        val config = SolverConfig(autoResizeBox = true)
+        val analysis = visionProcessor.analyzeFullImagePixels(pixels, img.width, img.height, config)
+        val plan = solverEngine.buildSolvePlan(analysis)
+
+        println("L70_AUTO: roi=(${plan.roiLeft},${plan.roiTop},${plan.roiWidth}x${plan.roiHeight}) arrows=${plan.arrows.size} unresolved=${plan.unresolvedCount} hearts=${plan.redHeartPixels} time=${plan.processingTimeMs}ms")
+        assertEquals(null, plan.popupReason)
+        assertTrue("Expected live red heart in Level 70 header, got ${plan.redHeartPixels}", plan.redHeartPixels >= 60)
+        assertTrue("Expected >= 110 arrows on Level 70, got ${plan.arrows.size}", plan.arrows.size >= 110)
+        assertEquals(0, plan.unresolvedCount)
+    }
+
+    @Test
+    fun `stops immediately on Out of Lives popup with zero header hearts`() {
+        val popupFile = File("../public/assets/aistudio/Screenshot_20261207-013924_ad7766b5.png")
+            .takeIf { it.exists() } ?: File("public/assets/aistudio/Screenshot_20261207-013924_ad7766b5.png")
+        if (!popupFile.exists()) return
+        val img = ImageIO.read(popupFile)
+        val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
+        val config = SolverConfig(autoResizeBox = true)
+        val analysis = visionProcessor.analyzeFullImagePixels(pixels, img.width, img.height, config)
+        val plan = solverEngine.buildSolvePlan(analysis)
+
+        println("POPUP_DIAG: reason=${plan.popupReason}, hearts=${plan.redHeartPixels}, steps=${plan.orderedSteps.size}")
+        assertTrue("Expected popupReason to trigger on Out of Lives dialog", plan.popupReason != null)
+        assertTrue("Expected 0 header red heart pixels on Out of Lives, got ${plan.redHeartPixels}", plan.redHeartPixels < 20)
+        assertEquals(0, plan.orderedSteps.size)
     }
 
     private fun drawArrow(

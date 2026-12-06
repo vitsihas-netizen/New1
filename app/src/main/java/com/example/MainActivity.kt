@@ -247,6 +247,11 @@ fun ArrowSolverApp(
                     SolverTab.Tuning -> TuningSettingsScreen(
                         config = config,
                         onUpdateConfig = { transform -> viewModel.updateConfig(transform) },
+                        onOpenBoxEditor = {
+                            if (!viewModel.openBoxEditorOverlay()) {
+                                onRequestOverlay()
+                            }
+                        },
                         onResetDefaults = { viewModel.resetConfigDefaults() }
                     )
                 }

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.example.model.SolvePlan
 import com.example.model.SolverConfig
 import com.example.model.SolverState
+import com.example.vision.NormalizedBox
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +24,9 @@ object SolverController {
     private val _overlayHiddenForCapture = MutableStateFlow(false)
     val overlayHiddenForCapture: StateFlow<Boolean> = _overlayHiddenForCapture.asStateFlow()
 
+    private val _isEditingBox = MutableStateFlow(false)
+    val isEditingBox: StateFlow<Boolean> = _isEditingBox.asStateFlow()
+
     private val _lastSolvePlan = MutableStateFlow<SolvePlan?>(null)
     val lastSolvePlan: StateFlow<SolvePlan?> = _lastSolvePlan.asStateFlow()
 
@@ -33,6 +37,7 @@ object SolverController {
     val config: StateFlow<SolverConfig> = _config.asStateFlow()
 
     private var accessibilityServiceRef: WeakReference<PuzzleSolverAccessibilityService>? = null
+    private var persistConfigCallback: ((SolverConfig) -> Unit)? = null
 
     fun attachAccessibilityService(service: PuzzleSolverAccessibilityService) {
         accessibilityServiceRef = WeakReference(service)
@@ -45,16 +50,76 @@ object SolverController {
         _solverState.value = SolverState.Idle
     }
 
+    fun registerPersistCallback(callback: (SolverConfig) -> Unit) {
+        persistConfigCallback = callback
+    }
+
     fun setOverlayRunning(running: Boolean) {
         _overlayRunning.value = running
+        if (!running) {
+            _isEditingBox.value = false
+        }
     }
 
     fun setOverlayHiddenForCapture(hidden: Boolean) {
         _overlayHiddenForCapture.value = hidden
     }
 
+    fun openBoxEditor() {
+        _isEditingBox.value = true
+    }
+
+    fun closeBoxEditor() {
+        _isEditingBox.value = false
+    }
+
     fun updateConfig(newConfig: SolverConfig) {
         _config.value = newConfig
+    }
+
+    fun updateConfigAndPersist(transform: (SolverConfig) -> SolverConfig) {
+        val updated = transform(_config.value)
+        _config.value = updated
+        persistConfigCallback?.invoke(updated)
+    }
+
+    fun updateManualBox(left: Float, top: Float, right: Float, bottom: Float) {
+        val clampedL = left.coerceIn(0f, 0.85f)
+        val clampedT = top.coerceIn(0.04f, 0.85f)
+        val clampedR = right.coerceIn(clampedL + 0.12f, 1f)
+        val clampedB = bottom.coerceIn(clampedT + 0.12f, 0.96f)
+        updateConfigAndPersist {
+            it.copy(
+                boxLeft = clampedL,
+                boxTop = clampedT,
+                boxRight = clampedR,
+                boxBottom = clampedB,
+                autoResizeBox = false
+            )
+        }
+    }
+
+    fun updateAutoFittedBox(box: NormalizedBox, persist: Boolean = true) {
+        val updated = _config.value.copy(
+            boxLeft = box.left.coerceIn(0f, 0.85f),
+            boxTop = box.top.coerceIn(0.04f, 0.85f),
+            boxRight = box.right.coerceIn(0.15f, 1f),
+            boxBottom = box.bottom.coerceIn(0.15f, 0.96f)
+        )
+        _config.value = updated
+        if (persist) {
+            persistConfigCallback?.invoke(updated)
+        }
+    }
+
+    fun requestAutoFitBox(onComplete: ((Boolean) -> Unit)? = null) {
+        val service = accessibilityServiceRef?.get()
+        if (service == null) {
+            _solverState.value = SolverState.Error("Enable Accessibility Service first")
+            onComplete?.invoke(false)
+            return
+        }
+        service.autoFitBoxNow(onComplete)
     }
 
     fun updateState(state: SolverState) {
@@ -70,6 +135,7 @@ object SolverController {
     }
 
     fun startOrResumeSolving() {
+        _isEditingBox.value = false
         val service = accessibilityServiceRef?.get()
         if (service == null) {
             _solverState.value = SolverState.Error("Enable Accessibility Service first")
@@ -97,6 +163,7 @@ object SolverController {
     }
 
     fun stopSolving() {
+        _isEditingBox.value = false
         accessibilityServiceRef?.get()?.stopSolving()
         _solverState.value = SolverState.Idle
     }

@@ -25,7 +25,9 @@ class PuzzleSolverEngine {
                 roiTop = analysis.roiTop,
                 roiWidth = analysis.roiWidth,
                 roiHeight = analysis.roiHeight,
-                boardBounds = analysis.boardBounds
+                boardBounds = analysis.boardBounds,
+                popupReason = analysis.popupReason,
+                redHeartPixels = analysis.redHeartPixels
             )
         }
 
@@ -169,7 +171,9 @@ class PuzzleSolverEngine {
             roiTop = analysis.roiTop,
             roiWidth = analysis.roiWidth,
             roiHeight = analysis.roiHeight,
-            boardBounds = analysis.boardBounds
+            boardBounds = analysis.boardBounds,
+            popupReason = analysis.popupReason,
+            redHeartPixels = analysis.redHeartPixels
         )
     }
 }

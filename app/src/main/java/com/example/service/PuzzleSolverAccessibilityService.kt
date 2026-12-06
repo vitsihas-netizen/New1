@@ -9,6 +9,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import com.example.model.SolverState
 import com.example.solver.PuzzleSolverEngine
+import com.example.vision.NormalizedBox
 import com.example.vision.VisionProcessor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +59,25 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    fun autoFitBoxNow(onComplete: ((Boolean) -> Unit)? = null) {
+        serviceScope.launch {
+            try {
+                val bitmap = captureCleanScreen()
+                if (bitmap == null) {
+                    onComplete?.invoke(false)
+                    return@launch
+                }
+                val detected = withContext(Dispatchers.Default) {
+                    visionProcessor.autoDetectBoardBoxFromBitmap(bitmap)
+                }
+                SolverController.updateAutoFittedBox(detected, persist = true)
+                onComplete?.invoke(true)
+            } catch (_: Throwable) {
+                onComplete?.invoke(false)
+            }
+        }
+    }
+
     fun scanOnly() {
         activeJob?.cancel()
         paused = false
@@ -79,11 +99,30 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
                     solverEngine.buildSolvePlan(analysis)
                 }
                 SolverController.updateSolvePlan(plan)
-                if (plan.orderedSteps.isEmpty()) {
+                if (plan.popupReason != null) {
                     SolverController.updateState(
-                        SolverState.Error("No arrows detected inside crop region")
+                        SolverState.Paused(
+                            currentStep = 0,
+                            totalSteps = 0,
+                            reason = plan.popupReason
+                        )
+                    )
+                } else if (plan.orderedSteps.isEmpty()) {
+                    SolverController.updateState(
+                        SolverState.Error("No arrows detected inside box")
                     )
                 } else {
+                    if (config.autoResizeBox && plan.roiWidth > 0 && bitmap.width > 0 && bitmap.height > 0) {
+                        SolverController.updateAutoFittedBox(
+                            NormalizedBox(
+                                left = plan.roiLeft.toFloat() / bitmap.width,
+                                top = plan.roiTop.toFloat() / bitmap.height,
+                                right = (plan.roiLeft + plan.roiWidth).toFloat() / bitmap.width,
+                                bottom = (plan.roiTop + plan.roiHeight).toFloat() / bitmap.height
+                            ),
+                            persist = false
+                        )
+                    }
                     SolverController.updateState(
                         SolverState.Paused(
                             currentStep = 0,
@@ -111,6 +150,8 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
             var totalInitialDetected = 0
             var stagnationCount = 0
             var previousArrowCount = Int.MAX_VALUE
+            var sawLiveHearts = false
+            var syncedBoxForLevel = false
 
             try {
                 while (true) {
@@ -135,6 +176,45 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
                         solverEngine.buildSolvePlan(analysis)
                     }
                     SolverController.updateSolvePlan(plan)
+
+                    // Stop immediately if a modal popup ("Out of Lives!", "Level Complete!", Ad) is visible
+                    if (plan.popupReason != null) {
+                        SolverController.updateState(
+                            SolverState.Paused(
+                                currentStep = totalSolved,
+                                totalSteps = totalSolved,
+                                reason = plan.popupReason
+                            )
+                        )
+                        return@launch
+                    }
+
+                    // Stop immediately if top bar hearts were present and now all 3 are gone (0 red hearts left)
+                    if (plan.redHeartPixels >= 60) {
+                        sawLiveHearts = true
+                    } else if (sawLiveHearts && plan.redHeartPixels < 20) {
+                        SolverController.updateState(
+                            SolverState.Paused(
+                                currentStep = totalSolved,
+                                totalSteps = totalSolved,
+                                reason = "Stopped: Out of lives (0 hearts left)"
+                            )
+                        )
+                        return@launch
+                    }
+
+                    if (!syncedBoxForLevel && config.autoResizeBox && plan.roiWidth > 0 && bitmap.width > 0 && bitmap.height > 0) {
+                        syncedBoxForLevel = true
+                        SolverController.updateAutoFittedBox(
+                            NormalizedBox(
+                                left = plan.roiLeft.toFloat() / bitmap.width,
+                                top = plan.roiTop.toFloat() / bitmap.height,
+                                right = (plan.roiLeft + plan.roiWidth).toFloat() / bitmap.width,
+                                bottom = (plan.roiTop + plan.roiHeight).toFloat() / bitmap.height
+                            ),
+                            persist = false
+                        )
+                    }
 
                     val stepCount = plan.orderedSteps.size
                     if (totalInitialDetected == 0) {

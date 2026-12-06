@@ -94,6 +94,11 @@ class SolverViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         refreshPermissions()
+        SolverController.registerPersistCallback { updated ->
+            viewModelScope.launch {
+                settingsRepo.updateConfig { updated }
+            }
+        }
         viewModelScope.launch {
             settingsRepo.configFlow.collectLatest { saved ->
                 SolverController.updateConfig(saved)
@@ -143,6 +148,21 @@ class SolverViewModel(application: Application) : AndroidViewModel(application) 
                 ctx.startService(intent)
             }
         }
+    }
+
+    fun openBoxEditorOverlay(): Boolean {
+        val ctx = getApplication<Application>()
+        if (!Settings.canDrawOverlays(ctx)) return false
+        if (!overlayRunning.value) {
+            val intent = Intent(ctx, FloatingOverlayService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(intent)
+            } else {
+                ctx.startService(intent)
+            }
+        }
+        SolverController.openBoxEditor()
+        return true
     }
 
     fun updateConfig(transform: (SolverConfig) -> SolverConfig) {

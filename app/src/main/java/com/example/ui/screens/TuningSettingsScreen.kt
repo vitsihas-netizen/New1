@@ -11,15 +11,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,12 +36,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.SolverConfig
 import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.EmeraldReady
 import kotlin.math.roundToInt
 
 @Composable
 fun TuningSettingsScreen(
     config: SolverConfig,
     onUpdateConfig: ((SolverConfig) -> SolverConfig) -> Unit,
+    onOpenBoxEditor: () -> Unit,
     onResetDefaults: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -49,6 +58,69 @@ fun TuningSettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item {
+                SettingsGroupCard(title = "Board Area & Box") {
+                    SwitchRow(
+                        title = "Auto-Resize Area at Level Start",
+                        subtitle = "Automatically fits the scan box to each level's puzzle dots and arrows.",
+                        checked = config.autoResizeBox,
+                        testTag = "auto_resize_box_switch",
+                        onCheckedChange = { checked ->
+                            onUpdateConfig { it.copy(autoResizeBox = checked) }
+                        }
+                    )
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Current Box Bounds",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "L ${(config.boxLeft * 100).roundToInt()}%  •  T ${(config.boxTop * 100).roundToInt()}%  •  R ${(config.boxRight * 100).roundToInt()}%  •  B ${(config.boxBottom * 100).roundToInt()}%",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = if (config.autoResizeBox) "AUTO" else "MANUAL",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (config.autoResizeBox) EmeraldReady else CyanPulse
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onOpenBoxEditor,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("edit_box_button"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CropFree,
+                            contentDescription = "Set box on screen",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Set Box on Screen")
+                    }
+                }
+            }
+
             item {
                 SettingsGroupCard(title = "Gesture Execution Speed") {
                     LabeledSlider(
@@ -69,41 +141,6 @@ fun TuningSettingsScreen(
                         testTag = "tap_duration_slider",
                         onValueChange = { v ->
                             onUpdateConfig { it.copy(tapDurationMs = v.roundToInt().toLong()) }
-                        }
-                    )
-                }
-            }
-
-            item {
-                SettingsGroupCard(title = "Board Region of Interest (ROI)") {
-                    LabeledSlider(
-                        label = "Top Header Crop",
-                        valueText = "${(config.topCropPercent * 100).roundToInt()}%",
-                        value = config.topCropPercent,
-                        valueRange = 0.05f..0.35f,
-                        testTag = "top_crop_slider",
-                        onValueChange = { v ->
-                            onUpdateConfig { it.copy(topCropPercent = v) }
-                        }
-                    )
-                    LabeledSlider(
-                        label = "Bottom Footer Crop",
-                        valueText = "${(config.bottomCropPercent * 100).roundToInt()}%",
-                        value = config.bottomCropPercent,
-                        valueRange = 0.65f..0.95f,
-                        testTag = "bottom_crop_slider",
-                        onValueChange = { v ->
-                            onUpdateConfig { it.copy(bottomCropPercent = v) }
-                        }
-                    )
-                    LabeledSlider(
-                        label = "Side Margin Crop",
-                        valueText = "${(config.sideCropPercent * 100).roundToInt()}%",
-                        value = config.sideCropPercent,
-                        valueRange = 0.0f..0.12f,
-                        testTag = "side_crop_slider",
-                        onValueChange = { v ->
-                            onUpdateConfig { it.copy(sideCropPercent = v) }
                         }
                     )
                 }
