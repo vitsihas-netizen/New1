@@ -188,6 +188,16 @@ fun TuningSettingsScreen(
                             onUpdateConfig { it.copy(autoContinueNextBatch = checked) }
                         }
                     )
+
+                    SwitchRow(
+                        title = "Auto-Play Next Level",
+                        subtitle = "Automatically detects when the next level starts (especially when minimized) and continues solving.",
+                        checked = config.autoPlayNextLevel,
+                        testTag = "auto_play_next_level_switch",
+                        onCheckedChange = { checked ->
+                            onUpdateConfig { it.copy(autoPlayNextLevel = checked) }
+                        }
+                    )
                 }
             }
 

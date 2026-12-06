@@ -26,7 +26,8 @@ class PuzzleSolverEngine {
                 roiWidth = analysis.roiWidth,
                 roiHeight = analysis.roiHeight,
                 boardBounds = analysis.boardBounds,
-                popupReason = analysis.popupReason
+                popupReason = analysis.popupReason,
+                redPixelCount = analysis.redPixelCount
             )
         }
 
@@ -82,7 +83,11 @@ class PuzzleSolverEngine {
                                     dependents[blockerIdx].add(i)
                                 }
                             } else {
-                                blockedByUnknown[i] = true
+                                val unknownPx = analysis.componentPixelCounts[hitCompId] ?: Int.MAX_VALUE
+                                val minUnknownArrowPx = max(60, analysis.estimatedStrokeWidth * analysis.estimatedStrokeWidth * 4)
+                                if (unknownPx >= minUnknownArrowPx) {
+                                    blockedByUnknown[i] = true
+                                }
                             }
                         }
                     }
@@ -194,7 +199,8 @@ class PuzzleSolverEngine {
             roiWidth = analysis.roiWidth,
             roiHeight = analysis.roiHeight,
             boardBounds = analysis.boardBounds,
-            popupReason = analysis.popupReason
+            popupReason = analysis.popupReason,
+            redPixelCount = analysis.redPixelCount
         )
     }
 }

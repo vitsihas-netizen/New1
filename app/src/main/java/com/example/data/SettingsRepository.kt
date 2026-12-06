@@ -29,6 +29,7 @@ class SettingsRepository(private val context: Context) {
         val REVERIFY_EVERY_N = intPreferencesKey("reverify_every_n")
         val SHOW_DEBUG_OVERLAY = booleanPreferencesKey("show_debug_overlay")
         val AUTO_CONTINUE_NEXT_BATCH = booleanPreferencesKey("auto_continue_next_batch")
+        val AUTO_PLAY_NEXT_LEVEL = booleanPreferencesKey("auto_play_next_level")
         val CONFIG_VERSION = intPreferencesKey("config_version")
     }
 
@@ -45,7 +46,8 @@ class SettingsRepository(private val context: Context) {
             darkThreshold = prefs[Keys.DARK_THRESHOLD] ?: 0,
             reverifyEveryN = if (migrated) (prefs[Keys.REVERIFY_EVERY_N] ?: 0) else 0,
             showDebugOverlay = prefs[Keys.SHOW_DEBUG_OVERLAY] ?: false,
-            autoContinueNextBatch = prefs[Keys.AUTO_CONTINUE_NEXT_BATCH] ?: true
+            autoContinueNextBatch = prefs[Keys.AUTO_CONTINUE_NEXT_BATCH] ?: true,
+            autoPlayNextLevel = prefs[Keys.AUTO_PLAY_NEXT_LEVEL] ?: true
         )
     }
 
@@ -63,7 +65,8 @@ class SettingsRepository(private val context: Context) {
                 darkThreshold = prefs[Keys.DARK_THRESHOLD] ?: 0,
                 reverifyEveryN = if (migrated) (prefs[Keys.REVERIFY_EVERY_N] ?: 0) else 0,
                 showDebugOverlay = prefs[Keys.SHOW_DEBUG_OVERLAY] ?: false,
-                autoContinueNextBatch = prefs[Keys.AUTO_CONTINUE_NEXT_BATCH] ?: true
+                autoContinueNextBatch = prefs[Keys.AUTO_CONTINUE_NEXT_BATCH] ?: true,
+                autoPlayNextLevel = prefs[Keys.AUTO_PLAY_NEXT_LEVEL] ?: true
             )
             val updated = transform(current)
             prefs[Keys.TAP_DELAY_MS] = updated.tapDelayMs
@@ -77,6 +80,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.REVERIFY_EVERY_N] = updated.reverifyEveryN
             prefs[Keys.SHOW_DEBUG_OVERLAY] = updated.showDebugOverlay
             prefs[Keys.AUTO_CONTINUE_NEXT_BATCH] = updated.autoContinueNextBatch
+            prefs[Keys.AUTO_PLAY_NEXT_LEVEL] = updated.autoPlayNextLevel
             prefs[Keys.CONFIG_VERSION] = 3
         }
     }

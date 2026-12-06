@@ -31,7 +31,8 @@ data class DetectedArrow(
     val boundingBox: BoardRect,
     val pixelCount: Int,
     val componentId: Int,
-    val confidence: Float
+    val confidence: Float,
+    val isRed: Boolean = false
 )
 
 data class SolverStep(
@@ -56,7 +57,8 @@ data class SolvePlan(
     val roiWidth: Int,
     val roiHeight: Int,
     val boardBounds: BoardRect,
-    val popupReason: String? = null
+    val popupReason: String? = null,
+    val redPixelCount: Int = 0
 )
 
 data class SolverConfig(
@@ -70,7 +72,8 @@ data class SolverConfig(
     val darkThreshold: Int = 0, // 0 = auto adaptive
     val reverifyEveryN: Int = 0, // 0 = seamless all-at-once pass
     val showDebugOverlay: Boolean = false,
-    val autoContinueNextBatch: Boolean = true
+    val autoContinueNextBatch: Boolean = true,
+    val autoPlayNextLevel: Boolean = true
 )
 
 sealed class SolverState {
@@ -91,6 +94,10 @@ sealed class SolverState {
         val currentStep: Int,
         val totalSteps: Int,
         val reason: String = "Paused by user"
+    ) : SolverState()
+    data class WaitingForNextLevel(
+        val lastSolvedCount: Int,
+        val levelsCleared: Int = 1
     ) : SolverState()
     data class Completed(
         val solvedCount: Int,

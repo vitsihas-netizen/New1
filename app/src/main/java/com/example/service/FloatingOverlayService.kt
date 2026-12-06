@@ -538,6 +538,7 @@ class FloatingOverlayService : Service() {
 
     private fun setMinimized(minimized: Boolean) {
         isMinimized = minimized
+        SolverController.setOverlayMinimized(minimized)
         expandedPanel?.visibility = if (minimized) View.GONE else View.VISIBLE
         minimizedChip?.visibility = if (minimized) View.VISIBLE else View.GONE
         controlBarView?.post {
@@ -888,6 +889,12 @@ class FloatingOverlayService : Service() {
                         minimizedStatusView?.text = if (isPopup) "Popup!" else "Paused"
                         runPauseButton?.text = "▶ Resume"
                         analyzeButton?.isEnabled = true
+                    }
+                    is SolverState.WaitingForNextLevel -> {
+                        statusTextView?.text = "Next Lvl…"
+                        minimizedStatusView?.text = "Next Lvl…"
+                        runPauseButton?.text = "❚❚ Pause"
+                        analyzeButton?.isEnabled = false
                     }
                     is SolverState.Completed -> {
                         val doneText = "Done ${state.solvedCount}"

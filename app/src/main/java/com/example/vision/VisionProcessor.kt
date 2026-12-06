@@ -27,7 +27,9 @@ data class VisionAnalysisResult(
     val estimatedStrokeWidth: Int,
     val boardBounds: BoardRect,
     val visionTimeMs: Long,
-    val popupReason: String? = null
+    val popupReason: String? = null,
+    val redPixelCount: Int = 0,
+    val componentPixelCounts: Map<Int, Int> = emptyMap()
 )
 
 class VisionProcessor {
@@ -50,6 +52,99 @@ class VisionProcessor {
         val fullPixels = IntArray(fullW * fullH)
         bitmap.getPixels(fullPixels, 0, fullW, 0, 0, fullW, fullH)
         return detectModalPopupOrOverlay(fullPixels, fullW, fullH, excludedOverlayRect)
+    }
+
+    /**
+     * Fast (<2ms) red-stroke counter inside the active puzzle board rectangle, ignoring our control bar.
+     * Used during live execution to detect immediately when an arrow fails and turns red.
+     */
+    fun countBoardRedPixels(
+        bitmap: Bitmap,
+        boardBounds: BoardRect,
+        excludedOverlayRect: BoardRect? = null
+    ): Int {
+        val w = bitmap.width
+        val h = bitmap.height
+        val left = boardBounds.left.coerceIn(0, max(0, w - 1))
+        val top = boardBounds.top.coerceIn(0, max(0, h - 1))
+        val right = boardBounds.right.coerceIn(left + 1, w)
+        val bottom = boardBounds.bottom.coerceIn(top + 1, h)
+        val rw = right - left
+        val rh = bottom - top
+        if (rw <= 0 || rh <= 0) return 0
+
+        val pixels = IntArray(rw * rh)
+        bitmap.getPixels(pixels, 0, rw, left, top, rw, rh)
+
+        var redCount = 0
+        for (y in 0 until rh step 2) {
+            val screenY = top + y
+            val rowOff = y * rw
+            for (x in 0 until rw step 2) {
+                val screenX = left + x
+                if (excludedOverlayRect != null &&
+                    screenX in (excludedOverlayRect.left - 6)..(excludedOverlayRect.right + 6) &&
+                    screenY in (excludedOverlayRect.top - 6)..(excludedOverlayRect.bottom + 6)
+                ) {
+                    continue
+                }
+                val c = pixels[rowOff + x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                if (r > 135 && max(g, b) < 155 && (r - max(g, b)) > 40) {
+                    redCount += 4
+                }
+            }
+        }
+        return redCount
+    }
+
+    /**
+     * Checks if a detected modal dialog contains the large centered red heart characteristic
+     * of the "Out of Lives!" modal so we always pause safely instead of waiting for next level.
+     */
+    fun hasCenterRedHeartInModal(
+        bitmap: Bitmap,
+        excludedOverlayRect: BoardRect? = null
+    ): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 60 || h < 100) return false
+        val xStart = (w * 0.36f).roundToInt()
+        val xEnd = (w * 0.64f).roundToInt()
+        val yStart = (h * 0.42f).roundToInt()
+        val yEnd = (h * 0.62f).roundToInt()
+        val rw = xEnd - xStart
+        val rh = yEnd - yStart
+        if (rw <= 0 || rh <= 0) return false
+
+        val pixels = IntArray(rw * rh)
+        bitmap.getPixels(pixels, 0, rw, xStart, yStart, rw, rh)
+        var heartRedSamples = 0
+        var totalSamples = 0
+        for (y in 0 until rh step 3) {
+            val sy = yStart + y
+            val rowOff = y * rw
+            for (x in 0 until rw step 3) {
+                val sx = xStart + x
+                if (excludedOverlayRect != null &&
+                    sx in (excludedOverlayRect.left - 6)..(excludedOverlayRect.right + 6) &&
+                    sy in (excludedOverlayRect.top - 6)..(excludedOverlayRect.bottom + 6)
+                ) {
+                    continue
+                }
+                totalSamples++
+                val c = pixels[rowOff + x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                if (r > 185 && g < 110 && b < 120 && (r - max(g, b)) > 75) {
+                    heartRedSamples++
+                }
+            }
+        }
+        return totalSamples > 0 && heartRedSamples > (totalSamples * 0.10f)
     }
 
     fun autoDetectBoardBoxFromBitmap(bitmap: Bitmap): NormalizedBox {
@@ -100,7 +195,7 @@ class VisionProcessor {
             val g = (c shr 8) and 0xFF
             val b = c and 0xFF
             val lum = (r * 77 + g * 150 + b * 29) shr 8
-            val isRed = (r > 150 && g < 115 && b < 115)
+            val isRed = (r > 140 && max(g, b) < 145 && (r - max(g, b)) > 45)
             return if (bgIsLight) lum < 145 || isRed else lum > 130
         }
 
@@ -130,7 +225,7 @@ class VisionProcessor {
                 val minC = min(r, min(g, b))
                 val lum = (r * 77 + g * 150 + b * 29) shr 8
 
-                val isRed = (r > 150 && g < 115 && b < 115)
+                val isRed = (r > 140 && max(g, b) < 145 && (r - max(g, b)) > 45)
                 val isInk = if (bgIsLight) lum < 145 || isRed else lum > 130
                 val isDot = bgIsLight && !isInk && lum in 192..238 && (maxC - minC) <= 28
                 val isBg = if (bgIsLight) lum >= 235 else lum <= 45
@@ -473,6 +568,7 @@ class VisionProcessor {
         val luminances = IntArray(totalPixels)
         val isRedStroke = BooleanArray(totalPixels)
         val histogram = IntArray(256)
+        var redPixelCount = 0
         for (i in 0 until totalPixels) {
             val c = pixels[i]
             val r = (c shr 16) and 0xFF
@@ -480,7 +576,9 @@ class VisionProcessor {
             val b = c and 0xFF
             val lum = (r * 77 + g * 150 + b * 29) shr 8
             luminances[i] = lum
-            isRedStroke[i] = (r > 145 && g < 120 && b < 120 && (r - max(g, b)) > 38)
+            val redHit = (r > 135 && max(g, b) < 155 && (r - max(g, b)) > 40)
+            isRedStroke[i] = redHit
+            if (redHit) redPixelCount++
             histogram[lum]++
         }
 
@@ -525,7 +623,9 @@ class VisionProcessor {
             !(cw > roiW * 0.96f && ch > roiH * 0.96f)
         }
 
+        val componentPixelCounts = HashMap<Int, Int>(validComponents.size * 2)
         for (comp in validComponents) {
+            componentPixelCounts[comp.id] = comp.pixelIndices.size
             if (comp.minX < bMinX) bMinX = comp.minX
             if (comp.minY < bMinY) bMinY = comp.minY
             if (comp.maxX > bMaxX) bMaxX = comp.maxX
@@ -550,6 +650,7 @@ class VisionProcessor {
                 comp = comp,
                 componentGrid = componentGrid,
                 distMap = distMap,
+                isRedStroke = isRedStroke,
                 roiW = roiW,
                 roiH = roiH,
                 roiLeft = roiLeft,
@@ -575,7 +676,9 @@ class VisionProcessor {
             estimatedStrokeWidth = strokeWidth,
             boardBounds = boardBounds,
             visionTimeMs = elapsedMs,
-            popupReason = null
+            popupReason = null,
+            redPixelCount = redPixelCount,
+            componentPixelCounts = componentPixelCounts
         )
     }
 
@@ -809,6 +912,7 @@ class VisionProcessor {
         comp: RawComponent,
         componentGrid: IntArray,
         distMap: IntArray,
+        isRedStroke: BooleanArray,
         roiW: Int,
         roiH: Int,
         roiLeft: Int,
@@ -1088,6 +1192,12 @@ class VisionProcessor {
             pixels = pixels
         )
 
+        var compRedPixels = 0
+        for (idx in pixels) {
+            if (isRedStroke[idx]) compRedPixels++
+        }
+        val arrowIsRed = compRedPixels >= max(6, (count * 0.25f).roundToInt())
+
         val confidence = (bestScore / 55f).coerceIn(0.30f, 1.0f)
         return DetectedArrow(
             id = arrowId,
@@ -1104,7 +1214,8 @@ class VisionProcessor {
             ),
             pixelCount = count,
             componentId = compId,
-            confidence = confidence
+            confidence = confidence,
+            isRed = arrowIsRed
         )
     }
 

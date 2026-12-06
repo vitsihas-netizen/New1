@@ -23,6 +23,9 @@ object SolverController {
     private val _overlayRunning = MutableStateFlow(false)
     val overlayRunning: StateFlow<Boolean> = _overlayRunning.asStateFlow()
 
+    private val _overlayMinimized = MutableStateFlow(false)
+    val overlayMinimized: StateFlow<Boolean> = _overlayMinimized.asStateFlow()
+
     private val _overlayHiddenForCapture = MutableStateFlow(false)
     val overlayHiddenForCapture: StateFlow<Boolean> = _overlayHiddenForCapture.asStateFlow()
 
@@ -131,9 +134,14 @@ object SolverController {
         if (!running) {
             _isEditingBox.value = false
             _previewPlanVisible.value = false
+            _overlayMinimized.value = false
             resetTransientOverlayFlags()
             controlBarScreenRect = null
         }
+    }
+
+    fun setOverlayMinimized(minimized: Boolean) {
+        _overlayMinimized.value = minimized
     }
 
     fun ensureOverlayAliveOrClearFlag(): Boolean {

@@ -210,4 +210,39 @@ class PuzzleSolverTest {
         }
         g.draw(head)
     }
+
+    @Test
+    fun `detects coral red failed arrows, tags isRed, and solves mixed red and black board`() {
+        val img = BufferedImage(1080, 1920, BufferedImage.TYPE_INT_ARGB)
+        val g = img.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        g.color = Color.WHITE
+        g.fillRect(0, 0, 1080, 1920)
+
+        g.stroke = BasicStroke(8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        // Coral-red failed arrow pointing RIGHT (unblocked)
+        g.color = Color(245, 78, 62)
+        drawArrow(g, listOf(580f to 680f, 800f to 680f), Direction.RIGHT, 22f)
+
+        // Dark arrow pointing RIGHT blocked by the red arrow
+        g.color = Color(12, 24, 56)
+        drawArrow(g, listOf(280f to 820f, 280f to 680f, 440f to 680f), Direction.RIGHT, 22f)
+
+        // Tiny stray speck (smaller than an arrow) in front of a third arrow -> must not cause deadlock
+        g.fillRect(720, 1056, 7, 7)
+        drawArrow(g, listOf(380f to 1060f, 560f to 1060f), Direction.RIGHT, 22f)
+        g.dispose()
+
+        val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
+        val config = SolverConfig(autoResizeBox = true)
+        val analysis = visionProcessor.analyzeFullImagePixels(pixels, img.width, img.height, config)
+        val plan = solverEngine.buildSolvePlan(analysis)
+
+        assertEquals(null, plan.popupReason)
+        assertEquals(3, plan.arrows.size)
+        assertEquals(0, plan.unresolvedCount)
+        assertTrue("Expected redPixelCount > 0", plan.redPixelCount > 200)
+        assertEquals(1, plan.arrows.count { it.isRed })
+        assertEquals(2, plan.arrows.count { !it.isRed })
+    }
 }

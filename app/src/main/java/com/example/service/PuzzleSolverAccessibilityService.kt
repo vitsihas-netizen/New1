@@ -36,17 +36,40 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
     @Volatile
     private var paused = false
     @Volatile
-    private var livePopupDetectedReason: String? = null
+    private var livePopupDetected: PopupMatch? = null
 
-    private val popupKeywords = listOf(
+    private sealed class PopupMatch {
+        data class Danger(val reason: String) : PopupMatch()
+        data class LevelComplete(val reason: String) : PopupMatch()
+    }
+
+    private sealed class LiveBoardHealth {
+        data object Ok : LiveBoardHealth()
+        data class RedFailureSpike(val redPixels: Int) : LiveBoardHealth()
+        data class Popup(val reason: String, val isOutOfLives: Boolean) : LiveBoardHealth()
+    }
+
+    private sealed class NextLevelPeek {
+        data object Waiting : NextLevelPeek()
+        data object NewBoardReady : NextLevelPeek()
+        data class OutOfLives(val reason: String) : NextLevelPeek()
+    }
+
+    private val dangerPopupKeywords = listOf(
         "out of lives",
         "get more lives",
         "restart game",
-        "level complete",
-        "next level",
         "no thanks",
         "watch ad",
-        "play again"
+        "play again",
+        "app blocked"
+    )
+
+    private val levelCompleteKeywords = listOf(
+        "level complete",
+        "next level",
+        "level cleared",
+        "well done"
     )
 
     override fun onServiceConnected() {
@@ -63,15 +86,21 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
             event.text.forEach { append(it).append(' ') }
             event.contentDescription?.let { append(it) }
         }.lowercase()
-        if (eventText.isNotEmpty() && popupKeywords.any { eventText.contains(it) }) {
-            livePopupDetectedReason = "Popup dialog detected — paused safely"
-            return
+        if (eventText.isNotEmpty()) {
+            if (dangerPopupKeywords.any { eventText.contains(it) }) {
+                livePopupDetected = PopupMatch.Danger("Popup dialog detected — paused safely")
+                return
+            }
+            if (levelCompleteKeywords.any { eventText.contains(it) }) {
+                livePopupDetected = PopupMatch.LevelComplete("Level complete detected")
+                return
+            }
         }
 
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val detected = scanActiveWindowForPopupText()
+            val detected = scanActiveWindowForPopupMatch()
             if (detected != null) {
-                livePopupDetectedReason = detected
+                livePopupDetected = detected
             }
         }
     }
@@ -93,19 +122,24 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private fun scanActiveWindowForPopupText(): String? {
+    private fun scanActiveWindowForPopupMatch(): PopupMatch? {
         val root = runCatching { rootInActiveWindow }.getOrNull() ?: return null
         if (root.packageName?.toString() == packageName) return null
         return findPopupKeywordInNode(root, depth = 0)
     }
 
-    private fun findPopupKeywordInNode(node: AccessibilityNodeInfo?, depth: Int): String? {
+    private fun findPopupKeywordInNode(node: AccessibilityNodeInfo?, depth: Int): PopupMatch? {
         if (node == null || depth > 8) return null
         val txt = node.text?.toString()?.lowercase().orEmpty()
         val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
-        for (kw in popupKeywords) {
+        for (kw in dangerPopupKeywords) {
             if (txt.contains(kw) || desc.contains(kw)) {
-                return "Popup dialog detected — paused safely"
+                return PopupMatch.Danger("Popup dialog detected — paused safely")
+            }
+        }
+        for (kw in levelCompleteKeywords) {
+            if (txt.contains(kw) || desc.contains(kw)) {
+                return PopupMatch.LevelComplete("Level complete detected")
             }
         }
         val count = minOf(node.childCount, 24)
@@ -143,13 +177,13 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
     fun analyzeSelectedBoxOnly() {
         activeJob?.cancel()
         paused = false
-        livePopupDetectedReason = null
+        livePopupDetected = null
         activeJob = serviceScope.launch {
             try {
-                val textPopup = scanActiveWindowForPopupText()
-                if (textPopup != null) {
+                val textPopup = scanActiveWindowForPopupMatch()
+                if (textPopup is PopupMatch.Danger) {
                     SolverController.setPreviewPlanVisible(false)
-                    SolverController.updateState(SolverState.Paused(0, 0, textPopup))
+                    SolverController.updateState(SolverState.Paused(0, 0, textPopup.reason))
                     return@launch
                 }
 
@@ -227,15 +261,17 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
     private fun runSolveLoop(initialPlan: SolvePlan?) {
         activeJob?.cancel()
         paused = false
-        livePopupDetectedReason = null
+        livePopupDetected = null
         activeJob = serviceScope.launch {
-            val startTimeMs = System.currentTimeMillis()
+            var startTimeMs = System.currentTimeMillis()
             var totalSolved = 0
             var totalInitialDetected = initialPlan?.orderedSteps?.size ?: 0
+            var levelsCleared = 0
             var stagnationCount = 0
             var previousArrowCount = Int.MAX_VALUE
             var syncedBoxForLevel = initialPlan != null
             var pendingPlan: SolvePlan? = initialPlan
+            var justTransitionedFromNextLevel = false
 
             try {
                 while (true) {
@@ -243,28 +279,64 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
                         delay(80L)
                     }
 
-                    val instantPopup = livePopupDetectedReason ?: scanActiveWindowForPopupText()
-                    if (instantPopup != null) {
-                        livePopupDetectedReason = null
+                    val instantPopup = livePopupDetected ?: scanActiveWindowForPopupMatch()
+                    if (instantPopup is PopupMatch.Danger) {
+                        livePopupDetected = null
                         SolverController.setPreviewPlanVisible(false)
                         SolverController.updateState(
-                            SolverState.Paused(totalSolved, totalSolved, instantPopup)
+                            SolverState.Paused(totalSolved, totalSolved, instantPopup.reason)
                         )
                         return@launch
+                    } else if (instantPopup is PopupMatch.LevelComplete && totalSolved > 0) {
+                        livePopupDetected = null
+                        val shouldContinue = handleLevelCompleteAndMaybeWait(
+                            totalSolved = totalSolved,
+                            totalInitialDetected = totalInitialDetected,
+                            startTimeMs = startTimeMs,
+                            levelsCleared = ++levelsCleared
+                        )
+                        if (!shouldContinue) return@launch
+                        totalSolved = 0
+                        totalInitialDetected = 0
+                        stagnationCount = 0
+                        previousArrowCount = Int.MAX_VALUE
+                        syncedBoxForLevel = false
+                        pendingPlan = null
+                        justTransitionedFromNextLevel = true
+                        startTimeMs = System.currentTimeMillis()
+                        continue
                     }
 
                     val plan: SolvePlan = pendingPlan?.let { pre ->
                         pendingPlan = null
                         // Quick visual popup guard before running the pre-analyzed plan
-                        val visualPopup = checkVisualPopupFast()
-                        if (visualPopup != null) {
+                        val visualHealth = checkLiveBoardHealth(pre.boardBounds, pre.redPixelCount)
+                        if (visualHealth is LiveBoardHealth.Popup) {
                             SolverController.setPreviewPlanVisible(false)
-                            SolverController.updateState(
-                                SolverState.Paused(totalSolved, totalSolved, visualPopup)
-                            )
-                            return@launch
+                            if (!visualHealth.isOutOfLives && totalSolved > 0) {
+                                val shouldContinue = handleLevelCompleteAndMaybeWait(
+                                    totalSolved = totalSolved,
+                                    totalInitialDetected = totalInitialDetected,
+                                    startTimeMs = startTimeMs,
+                                    levelsCleared = ++levelsCleared
+                                )
+                                if (!shouldContinue) return@launch
+                                totalSolved = 0
+                                totalInitialDetected = 0
+                                stagnationCount = 0
+                                previousArrowCount = Int.MAX_VALUE
+                                syncedBoxForLevel = false
+                                startTimeMs = System.currentTimeMillis()
+                                null
+                            } else {
+                                SolverController.updateState(
+                                    SolverState.Paused(totalSolved, totalSolved, visualHealth.reason)
+                                )
+                                return@launch
+                            }
+                        } else {
+                            pre
                         }
-                        pre
                     } ?: run {
                         SolverController.updateState(SolverState.Capturing)
                         val bitmap = captureCleanScreen()
@@ -302,18 +374,31 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
 
                     if (plan.popupReason != null) {
                         SolverController.setPreviewPlanVisible(false)
-                        val isLevelCompletePopup = totalSolved > 0 &&
-                            plan.popupReason.contains("Complete", ignoreCase = true)
-                        if (isLevelCompletePopup) {
-                            val elapsed = System.currentTimeMillis() - startTimeMs
-                            SolverController.updateState(
-                                SolverState.Completed(totalSolved, totalInitialDetected, elapsed)
+                        val isOutOfLivesModal = checkCurrentModalIsOutOfLives()
+                        if (!isOutOfLivesModal && (totalSolved > 0 || justTransitionedFromNextLevel) &&
+                            (plan.popupReason.contains("Complete", ignoreCase = true) ||
+                                plan.popupReason.contains("button", ignoreCase = true) ||
+                                plan.popupReason.contains("dialog", ignoreCase = true))
+                        ) {
+                            val shouldContinue = handleLevelCompleteAndMaybeWait(
+                                totalSolved = totalSolved,
+                                totalInitialDetected = totalInitialDetected,
+                                startTimeMs = startTimeMs,
+                                levelsCleared = if (justTransitionedFromNextLevel) levelsCleared else ++levelsCleared
                             )
-                        } else {
-                            SolverController.updateState(
-                                SolverState.Paused(totalSolved, totalSolved, plan.popupReason)
-                            )
+                            if (!shouldContinue) return@launch
+                            totalSolved = 0
+                            totalInitialDetected = 0
+                            stagnationCount = 0
+                            previousArrowCount = Int.MAX_VALUE
+                            syncedBoxForLevel = false
+                            justTransitionedFromNextLevel = true
+                            startTimeMs = System.currentTimeMillis()
+                            continue
                         }
+                        SolverController.updateState(
+                            SolverState.Paused(totalSolved, totalSolved, plan.popupReason)
+                        )
                         return@launch
                     }
 
@@ -324,26 +409,34 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
 
                     if (stepCount == 0) {
                         SolverController.setPreviewPlanVisible(false)
-                        val elapsed = System.currentTimeMillis() - startTimeMs
-                        if (totalSolved > 0) {
-                            SolverController.updateState(
-                                SolverState.Completed(
-                                    solvedCount = totalSolved,
-                                    totalDetected = totalInitialDetected,
-                                    durationMs = elapsed
-                                )
+                        if (totalSolved > 0 || justTransitionedFromNextLevel) {
+                            val shouldContinue = handleLevelCompleteAndMaybeWait(
+                                totalSolved = totalSolved,
+                                totalInitialDetected = totalInitialDetected,
+                                startTimeMs = startTimeMs,
+                                levelsCleared = if (justTransitionedFromNextLevel) levelsCleared else ++levelsCleared
                             )
+                            if (!shouldContinue) return@launch
+                            totalSolved = 0
+                            totalInitialDetected = 0
+                            stagnationCount = 0
+                            previousArrowCount = Int.MAX_VALUE
+                            syncedBoxForLevel = false
+                            justTransitionedFromNextLevel = true
+                            startTimeMs = System.currentTimeMillis()
+                            continue
                         } else {
                             SolverController.updateState(
                                 SolverState.Error("No arrows detected in board region")
                             )
+                            return@launch
                         }
-                        return@launch
                     }
+                    justTransitionedFromNextLevel = false
 
                     if (stepCount >= previousArrowCount) {
                         stagnationCount++
-                        if (stagnationCount >= 2) {
+                        if (stagnationCount >= 3) {
                             SolverController.updateState(
                                 SolverState.Paused(
                                     currentStep = totalSolved,
@@ -370,7 +463,7 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
                             )
                             return@launch
                         }
-                        delay(300L)
+                        delay(420L)
                         continue
                     }
 
@@ -383,7 +476,10 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
 
                     var executedInBatch = 0
                     var hitCycleBreak = false
+                    var recalculateNow = false
+                    var levelCompleteDetectedMidBatch = false
                     val tapTimestampsMs = LongArray(batchLimit)
+                    val baselineRedPixels = plan.redPixelCount
 
                     for (idx in 0 until batchLimit) {
                         while (paused) {
@@ -391,33 +487,48 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
                         }
 
                         // Instant Accessibility text popup guard
-                        val midTextPopup = livePopupDetectedReason ?: scanActiveWindowForPopupText()
-                        if (midTextPopup != null) {
-                            livePopupDetectedReason = null
+                        val midTextPopup = livePopupDetected ?: scanActiveWindowForPopupMatch()
+                        if (midTextPopup is PopupMatch.Danger) {
+                            livePopupDetected = null
                             SolverController.setPreviewPlanVisible(false)
                             SolverController.updateState(
                                 SolverState.Paused(
                                     currentStep = totalSolved,
                                     totalSteps = totalSolved + (stepCount - idx),
-                                    reason = midTextPopup
+                                    reason = midTextPopup.reason
                                 )
                             )
                             return@launch
+                        } else if (midTextPopup is PopupMatch.LevelComplete && totalSolved > 0) {
+                            livePopupDetected = null
+                            levelCompleteDetectedMidBatch = true
+                            break
                         }
 
-                        // Fast visual pixel-based popup guard every 5 taps (catches Unity/Canvas modals like "Out of Lives!")
-                        if (idx > 0 && idx % 5 == 0) {
-                            val midVisualPopup = checkVisualPopupFast()
-                            if (midVisualPopup != null) {
-                                SolverController.setPreviewPlanVisible(false)
-                                SolverController.updateState(
-                                    SolverState.Paused(
-                                        currentStep = totalSolved,
-                                        totalSteps = totalSolved + (stepCount - idx),
-                                        reason = midVisualPopup
+                        // Fast visual guard every 3 taps: detects Out-of-Lives popups AND newly failed red arrows!
+                        if (idx > 0 && idx % 3 == 0) {
+                            when (val health = checkLiveBoardHealth(plan.boardBounds, baselineRedPixels)) {
+                                is LiveBoardHealth.Popup -> {
+                                    if (!health.isOutOfLives && totalSolved > 0 && idx >= stepCount - 2) {
+                                        levelCompleteDetectedMidBatch = true
+                                        break
+                                    }
+                                    SolverController.setPreviewPlanVisible(false)
+                                    SolverController.updateState(
+                                        SolverState.Paused(
+                                            currentStep = totalSolved,
+                                            totalSteps = totalSolved + (stepCount - idx),
+                                            reason = health.reason
+                                        )
                                     )
-                                )
-                                return@launch
+                                    return@launch
+                                }
+                                is LiveBoardHealth.RedFailureSpike -> {
+                                    // An arrow just failed and turned red! Abort stale plan and recalculate cleanly.
+                                    recalculateNow = true
+                                    break
+                                }
+                                LiveBoardHealth.Ok -> Unit
                             }
                         }
 
@@ -427,14 +538,14 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
                             break
                         }
 
-                        // Seamless dependency-aware pacing: only wait if direct blocker was just tapped
+                        // Dependency-aware pacing: wait safely when direct blocker was just tapped
                         if (step.directBlockerStepIndices.isNotEmpty()) {
                             var earliestSafeMs = 0L
                             for (bIdx in step.directBlockerStepIndices) {
                                 if (bIdx in 0 until idx) {
                                     val blockerStep = plan.orderedSteps[bIdx]
-                                    val clearMs = (190L + (blockerStep.exitTravelPx * 0.28f).toLong())
-                                        .coerceIn(250L, 540L)
+                                    val clearMs = (250L + (blockerStep.exitTravelPx * 0.40f).toLong())
+                                        .coerceIn(320L, 760L)
                                     val safeAt = tapTimestampsMs[bIdx] + clearMs
                                     if (safeAt > earliestSafeMs) earliestSafeMs = safeAt
                                 }
@@ -474,12 +585,49 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
 
                         totalSolved++
                         executedInBatch++
+
+                        // If we just tapped a previously-failed red arrow, re-verify cleanly if more steps remain
+                        if (step.arrow.isRed && idx < batchLimit - 1) {
+                            delay(240L)
+                            recalculateNow = true
+                            break
+                        }
+
                         delay(config.tapDelayMs)
                     }
 
                     if (paused) continue
 
-                    if (!config.autoContinueNextBatch && !hitCycleBreak && executedInBatch == stepCount) {
+                    if (levelCompleteDetectedMidBatch) {
+                        val shouldContinue = handleLevelCompleteAndMaybeWait(
+                            totalSolved = totalSolved,
+                            totalInitialDetected = totalInitialDetected,
+                            startTimeMs = startTimeMs,
+                            levelsCleared = ++levelsCleared
+                        )
+                        if (!shouldContinue) return@launch
+                        totalSolved = 0
+                        totalInitialDetected = 0
+                        stagnationCount = 0
+                        previousArrowCount = Int.MAX_VALUE
+                        syncedBoxForLevel = false
+                        justTransitionedFromNextLevel = true
+                        startTimeMs = System.currentTimeMillis()
+                        continue
+                    }
+
+                    if (recalculateNow) {
+                        // Let shake/slide animations finish before clean re-capture & recalculation
+                        delay(260L)
+                        continue
+                    }
+
+                    if (!config.autoContinueNextBatch &&
+                        !config.autoPlayNextLevel &&
+                        !SolverController.overlayMinimized.value &&
+                        !hitCycleBreak &&
+                        executedInBatch == stepCount
+                    ) {
                         SolverController.setPreviewPlanVisible(false)
                         val elapsed = System.currentTimeMillis() - startTimeMs
                         SolverController.updateState(
@@ -504,6 +652,101 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
         }
     }
 
+    private suspend fun handleLevelCompleteAndMaybeWait(
+        totalSolved: Int,
+        totalInitialDetected: Int,
+        startTimeMs: Long,
+        levelsCleared: Int
+    ): Boolean {
+        SolverController.setPreviewPlanVisible(false)
+        val config = SolverController.config.value
+        val shouldAutoWait = config.autoPlayNextLevel || SolverController.overlayMinimized.value
+        if (!shouldAutoWait) {
+            val elapsed = System.currentTimeMillis() - startTimeMs
+            SolverController.updateState(
+                SolverState.Completed(
+                    solvedCount = totalSolved,
+                    totalDetected = totalInitialDetected,
+                    durationMs = elapsed
+                )
+            )
+            return false
+        }
+
+        SolverController.updateState(
+            SolverState.WaitingForNextLevel(
+                lastSolvedCount = totalSolved,
+                levelsCleared = levelsCleared
+            )
+        )
+
+        var consecutiveBoardHits = 0
+        while (true) {
+            while (paused) {
+                delay(100L)
+            }
+            delay(if (consecutiveBoardHits > 0) 450L else 850L)
+
+            val textPopup = livePopupDetected ?: scanActiveWindowForPopupMatch()
+            if (textPopup is PopupMatch.Danger) {
+                livePopupDetected = null
+                SolverController.updateState(
+                    SolverState.Paused(totalSolved, totalSolved, textPopup.reason)
+                )
+                return false
+            }
+
+            val bmp = takeScreenshotBitmap(timeoutMs = 1200L) ?: continue
+            val excluded = SolverController.controlBarScreenRect
+            val peek = try {
+                withContext(Dispatchers.Default) {
+                    val popup = visionProcessor.detectPopupInBitmap(bmp, excluded)
+                    if (popup != null) {
+                        val isOutOfLives = visionProcessor.hasCenterRedHeartInModal(bmp, excluded)
+                        if (isOutOfLives) {
+                            NextLevelPeek.OutOfLives("Out of Lives — paused safely")
+                        } else {
+                            NextLevelPeek.Waiting
+                        }
+                    } else {
+                        val cfg = SolverController.config.value
+                        val analysis = visionProcessor.analyzeBitmap(bmp, cfg, excluded)
+                        val plan = solverEngine.buildSolvePlan(analysis)
+                        val confidentArrows = plan.arrows.count { it.confidence >= 0.45f }
+                        if (plan.arrows.size >= 2 &&
+                            confidentArrows >= 2 &&
+                            plan.unresolvedCount < plan.arrows.size
+                        ) {
+                            NextLevelPeek.NewBoardReady
+                        } else {
+                            NextLevelPeek.Waiting
+                        }
+                    }
+                }
+            } finally {
+                bmp.recycle()
+            }
+
+            when (peek) {
+                is NextLevelPeek.OutOfLives -> {
+                    SolverController.updateState(
+                        SolverState.Paused(totalSolved, totalSolved, peek.reason)
+                    )
+                    return false
+                }
+                NextLevelPeek.NewBoardReady -> {
+                    consecutiveBoardHits++
+                    if (consecutiveBoardHits >= 2) {
+                        return true
+                    }
+                }
+                NextLevelPeek.Waiting -> {
+                    consecutiveBoardHits = 0
+                }
+            }
+        }
+    }
+
     fun pauseSolving() {
         paused = true
         val current = SolverController.solverState.value
@@ -515,11 +758,19 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
                     reason = "Paused by user"
                 )
             )
+        } else if (current is SolverState.WaitingForNextLevel) {
+            SolverController.updateState(
+                SolverState.Paused(
+                    currentStep = current.lastSolvedCount,
+                    totalSteps = current.lastSolvedCount,
+                    reason = "Paused before next level"
+                )
+            )
         }
     }
 
     fun resumeSolving() {
-        livePopupDetectedReason = null
+        livePopupDetected = null
         if (activeJob?.isActive == true) {
             paused = false
         } else {
@@ -529,20 +780,47 @@ class PuzzleSolverAccessibilityService : AccessibilityService() {
 
     fun stopSolving() {
         paused = false
-        livePopupDetectedReason = null
+        livePopupDetected = null
         activeJob?.cancel()
         activeJob = null
         SolverController.resetTransientOverlayFlags()
         SolverController.updateState(SolverState.Idle)
     }
 
-    private suspend fun checkVisualPopupFast(): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        val bmp = takeScreenshotBitmap(timeoutMs = 1100L) ?: return null
+    private suspend fun checkCurrentModalIsOutOfLives(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        val bmp = takeScreenshotBitmap(timeoutMs = 950L) ?: return false
         val excluded = SolverController.controlBarScreenRect
         return try {
             withContext(Dispatchers.Default) {
-                visionProcessor.detectPopupInBitmap(bmp, excluded)
+                visionProcessor.hasCenterRedHeartInModal(bmp, excluded)
+            }
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    private suspend fun checkLiveBoardHealth(
+        boardBounds: com.example.model.BoardRect,
+        baselineRedPixels: Int
+    ): LiveBoardHealth {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return LiveBoardHealth.Ok
+        val bmp = takeScreenshotBitmap(timeoutMs = 950L) ?: return LiveBoardHealth.Ok
+        val excluded = SolverController.controlBarScreenRect
+        return try {
+            withContext(Dispatchers.Default) {
+                val popup = visionProcessor.detectPopupInBitmap(bmp, excluded)
+                if (popup != null) {
+                    val isOutOfLives = visionProcessor.hasCenterRedHeartInModal(bmp, excluded)
+                    LiveBoardHealth.Popup(popup, isOutOfLives)
+                } else {
+                    val redPixels = visionProcessor.countBoardRedPixels(bmp, boardBounds, excluded)
+                    if (redPixels > baselineRedPixels + 220) {
+                        LiveBoardHealth.RedFailureSpike(redPixels)
+                    } else {
+                        LiveBoardHealth.Ok
+                    }
+                }
             }
         } finally {
             bmp.recycle()
