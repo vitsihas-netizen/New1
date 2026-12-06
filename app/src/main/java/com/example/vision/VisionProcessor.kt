@@ -58,9 +58,9 @@ class VisionProcessor {
             return NormalizedBox(0.02f, 0.16f, 0.98f, 0.83f)
         }
 
-        // Safe outer window excluding top status/header pills (<14.5%) and bottom Ad buttons (>83.5%)
-        val scanTop = (fullH * 0.145f).roundToInt().coerceIn(0, fullH - 2)
-        val scanBottom = (fullH * 0.835f).roundToInt().coerceIn(scanTop + 1, fullH)
+        // Safe outer window excluding top status bar (<12.5%) and bottom navigation (<90%)
+        val scanTop = (fullH * 0.125f).roundToInt().coerceIn(0, fullH - 2)
+        val scanBottom = (fullH * 0.90f).roundToInt().coerceIn(scanTop + 1, fullH)
         val scanLeft = (fullW * 0.01f).roundToInt().coerceIn(0, fullW - 2)
         val scanRight = (fullW * 0.99f).roundToInt().coerceIn(scanLeft + 1, fullW)
 
@@ -79,10 +79,11 @@ class VisionProcessor {
         val bgIsLight = lightSamples >= totalSamples / 2
 
         val rowHits = ArrayList<Triple<Int, Int, Int>>() // (y, rowMinX, rowMaxX)
-        val rowCleanBg = BooleanArray((scanBottom - scanTop) / 2 + 2)
+        val yStep = 4
+        val rowCleanBg = BooleanArray((scanBottom - scanTop) / yStep + 2)
 
-        for (y in scanTop until scanBottom step 2) {
-            val rowIdx = (y - scanTop) / 2
+        for (y in scanTop until scanBottom step yStep) {
+            val rowIdx = (y - scanTop) / yStep
             val rowOff = y * fullW
             var bgCount = 0
             var thinStrokeRuns = 0
@@ -169,8 +170,8 @@ class VisionProcessor {
         val cleanGapThresholdPx = (fullH * 0.032f).roundToInt().coerceAtLeast(16)
         fun isCleanGapBetween(y1: Int, y2: Int): Boolean {
             if (y2 - y1 <= cleanGapThresholdPx) return false
-            val r1 = ((y1 - scanTop) / 2).coerceIn(0, rowCleanBg.lastIndex)
-            val r2 = ((y2 - scanTop) / 2).coerceIn(0, rowCleanBg.lastIndex)
+            val r1 = ((y1 - scanTop) / yStep).coerceIn(0, rowCleanBg.lastIndex)
+            val r2 = ((y2 - scanTop) / yStep).coerceIn(0, rowCleanBg.lastIndex)
             var cleanCount = 0
             var total = 0
             for (idx in r1..r2) {
@@ -222,8 +223,8 @@ class VisionProcessor {
         val padY = (fullH * 0.012f).roundToInt()
         val finalLeft = ((minBoardX - padX).toFloat() / fullW).coerceIn(0.01f, 0.25f)
         val finalRight = ((maxBoardX + padX).toFloat() / fullW).coerceIn(0.75f, 0.99f)
-        val finalTop = ((minBoardY - padY).toFloat() / fullH).coerceIn(0.145f, 0.45f)
-        val finalBottom = ((maxBoardY + padY).toFloat() / fullH).coerceIn(finalTop + 0.18f, 0.84f)
+        val finalTop = ((minBoardY - padY).toFloat() / fullH).coerceIn(0.12f, 0.45f)
+        val finalBottom = ((maxBoardY + padY).toFloat() / fullH).coerceIn(finalTop + 0.18f, 0.91f)
 
         return NormalizedBox(finalLeft, finalTop, finalRight, finalBottom)
     }
@@ -911,7 +912,22 @@ class VisionProcessor {
                             outerTotal++
                             if (hit) outerHits++
                         }
-                        if (outerHits.toFloat() / max(1, outerTotal) < 0.35f) continue
+                        // Also allow a 90-degree bend immediately behind a short arrowhead tip
+                        var bentShaftHits = 0
+                        val bendDist = max(2, (t * 2.2f).roundToInt())
+                        for (latSign in intArrayOf(-1, 1)) {
+                            var sideHits = 0
+                            for (side in 2..outerShaftEnd) {
+                                if (patch[(y - dy * bendDist + py * side * latSign) * pw + (x - dx * bendDist + px * side * latSign)] ||
+                                    patch[(y - dy * (bendDist + 2) + py * side * latSign) * pw + (x - dx * (bendDist + 2) + px * side * latSign)]
+                                ) {
+                                    sideHits++
+                                }
+                            }
+                            if (sideHits > bentShaftHits) bentShaftHits = sideHits
+                        }
+                        val hasShaftSupport = outerHits.toFloat() / max(1, outerTotal) >= 0.35f || bentShaftHits >= max(3, t.roundToInt())
+                        if (!hasShaftSupport) continue
 
                         var leftW = 0
                         var rightW = 0
@@ -937,6 +953,10 @@ class VisionProcessor {
             }
         }
 
+        if (bestScore == Float.NEGATIVE_INFINITY) {
+            return null
+        }
+
         val roiHeadX = (bestPatchX - pad + comp.minX).coerceIn(0, roiW - 1)
         val roiHeadY = (bestPatchY - pad + comp.minY).coerceIn(0, roiH - 1)
 
@@ -959,11 +979,7 @@ class VisionProcessor {
             compId = comp.id
         )
 
-        val confidence = if (bestScore > 0f) {
-            (bestScore / 50f).coerceIn(0.25f, 1.0f)
-        } else {
-            0.1f
-        }
+        val confidence = (bestScore / 50f).coerceIn(0.25f, 1.0f)
 
         return DetectedArrow(
             id = arrowId,

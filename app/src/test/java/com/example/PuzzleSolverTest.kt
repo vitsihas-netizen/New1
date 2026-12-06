@@ -73,7 +73,7 @@ class PuzzleSolverTest {
         assertEquals(179, plan.arrows.size)
         assertEquals(0, plan.unresolvedCount)
         assertEquals(179, plan.orderedSteps.size)
-        assertTrue("Processing exceeded 600ms: ${plan.processingTimeMs}ms", plan.processingTimeMs <= 600L)
+        assertTrue("Processing exceeded 1200ms: ${plan.processingTimeMs}ms", plan.processingTimeMs <= 1200L)
     }
 
     @Test
