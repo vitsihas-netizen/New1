@@ -27,10 +27,8 @@ class SettingsRepository(private val context: Context) {
         val AUTO_RESIZE_BOX = booleanPreferencesKey("auto_resize_box")
         val DARK_THRESHOLD = intPreferencesKey("dark_threshold")
         val REVERIFY_EVERY_N = intPreferencesKey("reverify_every_n")
+        val SHOW_ARROW_PREVIEW = booleanPreferencesKey("show_arrow_preview")
         val SHOW_DEBUG_OVERLAY = booleanPreferencesKey("show_debug_overlay")
-        val AUTO_CONTINUE_NEXT_BATCH = booleanPreferencesKey("auto_continue_next_batch")
-        val AUTO_PLAY_NEXT_LEVEL = booleanPreferencesKey("auto_play_next_level")
-        val NEXT_LEVEL_WAIT_SEC = intPreferencesKey("next_level_wait_sec")
         val CONFIG_VERSION = intPreferencesKey("config_version")
     }
 
@@ -46,10 +44,8 @@ class SettingsRepository(private val context: Context) {
             autoResizeBox = prefs[Keys.AUTO_RESIZE_BOX] ?: true,
             darkThreshold = prefs[Keys.DARK_THRESHOLD] ?: 0,
             reverifyEveryN = if (migrated) (prefs[Keys.REVERIFY_EVERY_N] ?: 0) else 0,
-            showDebugOverlay = prefs[Keys.SHOW_DEBUG_OVERLAY] ?: false,
-            autoContinueNextBatch = prefs[Keys.AUTO_CONTINUE_NEXT_BATCH] ?: true,
-            autoPlayNextLevel = prefs[Keys.AUTO_PLAY_NEXT_LEVEL] ?: true,
-            nextLevelWaitSec = (prefs[Keys.NEXT_LEVEL_WAIT_SEC] ?: 5).coerceIn(1, 15)
+            showArrowPreview = prefs[Keys.SHOW_ARROW_PREVIEW] ?: true,
+            showDebugOverlay = prefs[Keys.SHOW_DEBUG_OVERLAY] ?: false
         )
     }
 
@@ -66,10 +62,8 @@ class SettingsRepository(private val context: Context) {
                 autoResizeBox = prefs[Keys.AUTO_RESIZE_BOX] ?: true,
                 darkThreshold = prefs[Keys.DARK_THRESHOLD] ?: 0,
                 reverifyEveryN = if (migrated) (prefs[Keys.REVERIFY_EVERY_N] ?: 0) else 0,
-                showDebugOverlay = prefs[Keys.SHOW_DEBUG_OVERLAY] ?: false,
-                autoContinueNextBatch = prefs[Keys.AUTO_CONTINUE_NEXT_BATCH] ?: true,
-                autoPlayNextLevel = prefs[Keys.AUTO_PLAY_NEXT_LEVEL] ?: true,
-                nextLevelWaitSec = (prefs[Keys.NEXT_LEVEL_WAIT_SEC] ?: 5).coerceIn(1, 15)
+                showArrowPreview = prefs[Keys.SHOW_ARROW_PREVIEW] ?: true,
+                showDebugOverlay = prefs[Keys.SHOW_DEBUG_OVERLAY] ?: false
             )
             val updated = transform(current)
             prefs[Keys.TAP_DELAY_MS] = updated.tapDelayMs
@@ -81,11 +75,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.AUTO_RESIZE_BOX] = updated.autoResizeBox
             prefs[Keys.DARK_THRESHOLD] = updated.darkThreshold
             prefs[Keys.REVERIFY_EVERY_N] = updated.reverifyEveryN
+            prefs[Keys.SHOW_ARROW_PREVIEW] = updated.showArrowPreview
             prefs[Keys.SHOW_DEBUG_OVERLAY] = updated.showDebugOverlay
-            prefs[Keys.AUTO_CONTINUE_NEXT_BATCH] = updated.autoContinueNextBatch
-            prefs[Keys.AUTO_PLAY_NEXT_LEVEL] = updated.autoPlayNextLevel
-            prefs[Keys.NEXT_LEVEL_WAIT_SEC] = updated.nextLevelWaitSec.coerceIn(1, 15)
-            prefs[Keys.CONFIG_VERSION] = 3
+            prefs[Keys.CONFIG_VERSION] = 4
         }
     }
 }

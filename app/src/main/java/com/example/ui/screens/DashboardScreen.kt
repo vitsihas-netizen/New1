@@ -179,12 +179,7 @@ private fun HeroEngineCard(
         is SolverState.Analyzing -> CobaltPrimary to "Running Vision…"
         is SolverState.Analyzed -> EmeraldReady to "Analyzed ${solverState.arrowCount} arrows"
         is SolverState.Paused -> AmberWarn to solverState.reason
-        is SolverState.WaitingForNextLevel -> CyanPulse to if (solverState.countdownSec > 0) {
-            "Cleared ${solverState.levelsCleared} • Next level in ${solverState.countdownSec}s…"
-        } else {
-            "Cleared ${solverState.levelsCleared} • Watching Next Level…"
-        }
-        is SolverState.Completed -> EmeraldReady to "Cleared ${solverState.solvedCount} arrows"
+        is SolverState.Completed -> EmeraldReady to "Done (${solverState.solvedCount} arrows)"
         is SolverState.Error -> CoralError to solverState.message
         is SolverState.Idle -> when {
             overlayRunning && permissions.accessibilityEnabled -> EmeraldReady to "Overlay Armed"
@@ -204,17 +199,17 @@ private fun HeroEngineCard(
                 .fillMaxWidth()
                 .background(cyberHeroGradient())
                 .drawBehind {
-                    val step = 34.dp.toPx()
-                    val gridColor = Color(0xFF22D3EE).copy(alpha = 0.06f)
-                    var x = 0f
+                    val step = 26.dp.toPx()
+                    val dotColor = Color(0xFF94A3B8).copy(alpha = 0.22f)
+                    val r = 1.6.dp.toPx()
+                    var x = step * 0.5f
                     while (x < size.width) {
-                        drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                        var y = step * 0.5f
+                        while (y < size.height) {
+                            drawCircle(dotColor, radius = r, center = Offset(x, y))
+                            y += step
+                        }
                         x += step
-                    }
-                    var y = 0f
-                    while (y < size.height) {
-                        drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                        y += step
                     }
                 }
                 .padding(20.dp),
@@ -228,7 +223,7 @@ private fun HeroEngineCard(
                 StatusDot(color = statusColor, label = statusLabel)
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color.White.copy(alpha = 0.07f)
+                    color = CyanPulse.copy(alpha = 0.10f)
                 ) {
                     Text(
                         text = "${config.tapDelayMs}ms delay",

@@ -41,41 +41,41 @@ class BoxEditorOverlayView(
     private var lastRawY = 0f
 
     private val scrimPaint = Paint().apply {
-        color = Color.argb(145, 6, 11, 24)
+        color = Color.argb(110, 12, 24, 56)
         style = Paint.Style.FILL
     }
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(34, 211, 238)
+        color = Color.rgb(34, 123, 255)
         style = Paint.Style.STROKE
         strokeWidth = dp(2.5f)
     }
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(80, 34, 211, 238)
+        color = Color.argb(90, 34, 123, 255)
         style = Paint.Style.STROKE
         strokeWidth = dp(1f)
         pathEffect = DashPathEffect(floatArrayOf(12f, 10f), 0f)
     }
 
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(34, 211, 238)
+        color = Color.rgb(34, 123, 255)
         style = Paint.Style.FILL
     }
 
     private val handleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(11, 19, 43)
+        color = Color.WHITE
         style = Paint.Style.STROKE
         strokeWidth = dp(2f)
     }
 
     private val labelBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(225, 11, 19, 43)
+        color = Color.argb(245, 255, 255, 255)
         style = Paint.Style.FILL
     }
 
     private val labelTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+        color = Color.rgb(12, 24, 56)
         textSize = sp(12f)
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true

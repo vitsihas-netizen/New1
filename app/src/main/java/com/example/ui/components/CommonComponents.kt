@@ -237,8 +237,8 @@ fun CyberActionButton(
 
 fun cyberHeroGradient(): Brush = Brush.linearGradient(
     colors = listOf(
-        Color(0xFF0E2244),
-        Color(0xFF131D38),
-        Color(0xFF0C1730)
+        Color(0xFFFFFFFF),
+        Color(0xFFF5F8FE),
+        Color(0xFFEBF2FC)
     )
 )

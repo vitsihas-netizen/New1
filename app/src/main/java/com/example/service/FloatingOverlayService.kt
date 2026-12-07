@@ -69,7 +69,6 @@ class FloatingOverlayService : Service() {
     private var minimizedBg: GradientDrawable? = null
     private var minimizedIconView: ImageView? = null
     private var minimizedStatusView: TextView? = null
-    private var minimizedQuickPauseBtn: TextView? = null
 
     private var debugOverlayView: DebugBoardOverlayView? = null
     private var debugOverlayParams: WindowManager.LayoutParams? = null
@@ -278,8 +277,8 @@ class FloatingOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(16)
-            y = dp(24)
+            x = dp(90)
+            y = dp(44)
         }
         controlBarParams = pillParams
         attachDragListener(rootHub, pillParams)
@@ -292,24 +291,30 @@ class FloatingOverlayService : Service() {
     }
 
     private fun buildBoxActionBar(): LinearLayout {
+        val ogNavy = Color.rgb(12, 24, 56)
+        val ogBlue = Color.rgb(34, 123, 255)
+        val ogSoftBlueBg = Color.rgb(235, 243, 255)
+        val ogSoftPillBg = Color.rgb(238, 242, 248)
+
         val bg = GradientDrawable().apply {
-            setColor(Color.argb(242, 11, 19, 43))
-            cornerRadius = dp(26).toFloat()
-            setStroke(dp(1), Color.argb(200, 34, 211, 238))
+            setColor(Color.argb(248, 255, 255, 255))
+            cornerRadius = dp(24).toFloat()
+            setStroke(dp(1.25f).toInt(), Color.rgb(203, 213, 225))
         }
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = bg
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            elevation = dp(10).toFloat()
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            elevation = dp(8).toFloat()
         }
 
         val autoFitBtn = createPillTextButton(
             label = "Auto-Fit",
-            bgColor = Color.argb(45, 34, 211, 238),
-            textColor = Color.rgb(34, 211, 238)
+            bgColor = ogSoftBlueBg,
+            textColor = ogBlue,
+            minHeightDp = 40
         ) {
             if (SolverController.shouldIgnoreOverlayClick()) return@createPillTextButton
             autoFitStatusView?.text = "Fitting…"
@@ -323,8 +328,9 @@ class FloatingOverlayService : Service() {
 
         val doneBtn = createPillTextButton(
             label = "Done",
-            bgColor = Color.argb(40, 148, 163, 184),
-            textColor = Color.WHITE
+            bgColor = ogSoftPillBg,
+            textColor = ogNavy,
+            minHeightDp = 40
         ) {
             if (SolverController.shouldIgnoreOverlayClick()) return@createPillTextButton
             SolverController.closeBoxEditor()
@@ -333,8 +339,9 @@ class FloatingOverlayService : Service() {
 
         val analyzeBoxBtn = createPillTextButton(
             label = "Analyze",
-            bgColor = Color.rgb(34, 211, 238),
-            textColor = Color.rgb(6, 11, 24)
+            bgColor = ogBlue,
+            textColor = Color.WHITE,
+            minHeightDp = 40
         ) {
             if (SolverController.shouldIgnoreOverlayClick()) return@createPillTextButton
             SolverController.analyzeSelectedBox()
@@ -345,23 +352,32 @@ class FloatingOverlayService : Service() {
     }
 
     private fun buildControlHub(): LinearLayout {
+        val ogNavy = Color.rgb(12, 24, 56)
+        val ogSlate = Color.rgb(71, 85, 105)
+        val ogBlue = Color.rgb(34, 123, 255)
+        val ogSoftBlueBg = Color.rgb(235, 243, 255)
+        val ogSoftPillBg = Color.rgb(238, 242, 248)
+        val ogBorder = Color.rgb(209, 219, 232)
+        val ogEmerald = Color.rgb(16, 185, 129)
+        val ogCoral = Color.rgb(239, 68, 68)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
 
-        // Expanded compact 2-row floating pod
+        // Expanded compact 2-row floating pod styled like the OG white & navy game UI
         val bg = GradientDrawable().apply {
-            setColor(Color.argb(242, 11, 19, 43))
-            cornerRadius = dp(20).toFloat()
-            setStroke(dp(1.25f).toInt(), Color.argb(200, 34, 211, 238))
+            setColor(Color.argb(248, 255, 255, 255))
+            cornerRadius = dp(18).toFloat()
+            setStroke(dp(1.25f).toInt(), ogBorder)
         }
         expandedBg = bg
 
         val expanded = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = bg
-            setPadding(dp(10), dp(6), dp(8), dp(8))
-            elevation = dp(10).toFloat()
+            setPadding(dp(9), dp(6), dp(7), dp(7))
+            elevation = dp(8).toFloat()
         }
 
         // Top row: drag handle + status + Analyze button + Minimize + Close
@@ -372,17 +388,17 @@ class FloatingOverlayService : Service() {
 
         val dragIcon = ImageView(this).apply {
             setImageResource(android.R.drawable.ic_menu_sort_by_size)
-            setColorFilter(Color.rgb(34, 211, 238))
+            setColorFilter(ogNavy)
             contentDescription = "Drag floating controls"
-            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
-                marginEnd = dp(6)
+            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply {
+                marginEnd = dp(5)
             }
         }
         topRow.addView(dragIcon)
 
         val statusTv = TextView(this).apply {
             text = "Ready"
-            setTextColor(Color.WHITE)
+            setTextColor(ogNavy)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(
@@ -397,11 +413,11 @@ class FloatingOverlayService : Service() {
 
         val analyzeBtn = createPillTextButton(
             label = "Analyze",
-            bgColor = Color.rgb(34, 211, 238),
-            textColor = Color.rgb(6, 11, 24),
-            minHeightDp = 44,
-            padH = 12,
-            padV = 8
+            bgColor = ogBlue,
+            textColor = Color.WHITE,
+            minHeightDp = 38,
+            padH = 11,
+            padV = 6
         ) {
             if (SolverController.shouldIgnoreOverlayClick()) return@createPillTextButton
             SolverController.analyzeSelectedBox()
@@ -411,9 +427,10 @@ class FloatingOverlayService : Service() {
 
         val minBtn = createCompactTextAction(
             label = "—",
-            textColor = Color.rgb(203, 213, 225),
+            textColor = ogSlate,
+            bgColor = ogSoftPillBg,
             contentDesc = "Minimize floating controls",
-            sizeDp = 44
+            sizeDp = 38
         ) {
             if (SolverController.shouldIgnoreOverlayClick()) return@createCompactTextAction
             setMinimized(true)
@@ -422,9 +439,10 @@ class FloatingOverlayService : Service() {
 
         val closeBtn = createActionButton(
             iconRes = android.R.drawable.ic_menu_close_clear_cancel,
-            tintColor = Color.rgb(244, 63, 94),
+            tintColor = ogCoral,
+            bgColor = Color.rgb(254, 226, 226),
             contentDesc = "Close overlay",
-            sizeDp = 44
+            sizeDp = 38
         ) {
             if (SolverController.shouldIgnoreOverlayClick()) return@createActionButton
             SolverController.stopSolving()
@@ -433,7 +451,7 @@ class FloatingOverlayService : Service() {
         topRow.addView(closeBtn)
         expanded.addView(topRow)
 
-        // Second row: Select Box + Run All / Pause + Stop + Arrows preview toggle
+        // Second row: Box + Run/Pause + Stop + Arrows/Hide toggle
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -441,17 +459,17 @@ class FloatingOverlayService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(6)
+                topMargin = dp(5)
             }
         }
 
         val boxBtn = createPillTextButton(
             label = "Box",
-            bgColor = Color.argb(46, 34, 211, 238),
-            textColor = Color.rgb(34, 211, 238),
-            minHeightDp = 44,
-            padH = 12,
-            padV = 8
+            bgColor = ogSoftBlueBg,
+            textColor = ogBlue,
+            minHeightDp = 38,
+            padH = 11,
+            padV = 6
         ) {
             if (SolverController.shouldIgnoreOverlayClick()) return@createPillTextButton
             SolverController.openBoxEditor()
@@ -460,11 +478,11 @@ class FloatingOverlayService : Service() {
 
         val runBtn = createPillTextButton(
             label = "▶ Run",
-            bgColor = Color.rgb(16, 185, 129),
-            textColor = Color.rgb(6, 11, 24),
-            minHeightDp = 44,
-            padH = 13,
-            padV = 8
+            bgColor = ogEmerald,
+            textColor = Color.WHITE,
+            minHeightDp = 38,
+            padH = 12,
+            padV = 6
         ) {
             if (SolverController.shouldIgnoreOverlayClick()) return@createPillTextButton
             SolverController.startOrResumeSolving()
@@ -474,11 +492,11 @@ class FloatingOverlayService : Service() {
 
         val stopBtn = createPillTextButton(
             label = "Stop",
-            bgColor = Color.argb(48, 245, 158, 11),
-            textColor = Color.rgb(251, 191, 36),
-            minHeightDp = 44,
-            padH = 12,
-            padV = 8
+            bgColor = ogSoftPillBg,
+            textColor = ogNavy,
+            minHeightDp = 38,
+            padH = 11,
+            padV = 6
         ) {
             if (SolverController.shouldIgnoreOverlayClick()) return@createPillTextButton
             SolverController.stopSolving()
@@ -486,12 +504,12 @@ class FloatingOverlayService : Service() {
         actionRow.addView(stopBtn)
 
         val arrowsBtn = createPillTextButton(
-            label = "Arrows",
-            bgColor = Color.argb(42, 148, 163, 184),
-            textColor = Color.rgb(226, 232, 240),
-            minHeightDp = 44,
+            label = "Hide",
+            bgColor = ogSoftPillBg,
+            textColor = ogNavy,
+            minHeightDp = 38,
             padH = 11,
-            padV = 8
+            padV = 6
         ) {
             if (SolverController.shouldIgnoreOverlayClick()) return@createPillTextButton
             SolverController.togglePreviewPlanVisible()
@@ -503,66 +521,46 @@ class FloatingOverlayService : Service() {
         expandedPanel = expanded
         root.addView(expanded)
 
-        // Minimized floating bubble (compact draggable chip + 1-tap quick Pause/Resume button)
+        // Tiny OG-aesthetic minimized pill (no pause button; tap opens expanded menu)
         val minBg = GradientDrawable().apply {
-            setColor(Color.argb(244, 11, 19, 43))
-            cornerRadius = dp(26f)
-            setStroke(dp(1.6f).toInt(), Color.rgb(34, 211, 238))
+            setColor(Color.argb(246, 241, 245, 249))
+            cornerRadius = dp(15f)
+            setStroke(dp(1.1f).toInt(), ogBorder)
         }
         minimizedBg = minBg
         val chip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = minBg
-            setPadding(dp(12), dp(6), dp(8), dp(6))
-            elevation = dp(10).toFloat()
-            minimumHeight = dp(48)
+            setPadding(dp(9), dp(4), dp(10), dp(4))
+            elevation = dp(4).toFloat()
             visibility = View.GONE
             isClickable = false
             isFocusable = false
         }
         val chipIcon = ImageView(this).apply {
             setImageResource(com.example.R.drawable.ic_overlay_box)
-            setColorFilter(Color.rgb(34, 211, 238))
+            setColorFilter(ogNavy)
             contentDescription = "Expand solver controls"
-            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
-                marginEnd = dp(6)
+            layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply {
+                marginEnd = dp(5)
             }
         }
         minimizedIconView = chipIcon
         chip.addView(chipIcon)
 
         val minStatus = TextView(this).apply {
-            text = "Solver"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            text = "Ready"
+            setTextColor(ogNavy)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginEnd = dp(6)
-            }
+            )
         }
         minimizedStatusView = minStatus
         chip.addView(minStatus)
-
-        val quickPauseBtn = createPillTextButton(
-            label = "❚❚",
-            bgColor = Color.argb(60, 245, 158, 11),
-            textColor = Color.rgb(251, 191, 36),
-            minHeightDp = 40,
-            padH = 12,
-            padV = 6
-        ) {
-            if (SolverController.shouldIgnoreOverlayClick()) return@createPillTextButton
-            SolverController.startOrResumeSolving()
-        }.apply {
-            contentDescription = "Pause or resume solver"
-            visibility = View.GONE
-        }
-        minimizedQuickPauseBtn = quickPauseBtn
-        chip.addView(quickPauseBtn)
 
         minimizedChip = chip
         root.addView(chip)
@@ -581,7 +579,7 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private fun buildRipplePillDrawable(bgColor: Int, radiusDp: Float = 18f): RippleDrawable {
+    private fun buildRipplePillDrawable(bgColor: Int, radiusDp: Float = 15f): RippleDrawable {
         val content = GradientDrawable().apply {
             setColor(bgColor)
             cornerRadius = dp(radiusDp)
@@ -591,7 +589,7 @@ class FloatingOverlayService : Service() {
             cornerRadius = dp(radiusDp)
         }
         return RippleDrawable(
-            ColorStateList.valueOf(Color.argb(80, 255, 255, 255)),
+            ColorStateList.valueOf(Color.argb(60, 12, 24, 56)),
             content,
             mask
         )
@@ -601,17 +599,17 @@ class FloatingOverlayService : Service() {
         label: String,
         bgColor: Int,
         textColor: Int,
-        minHeightDp: Int = 44,
-        padH: Int = 13,
-        padV: Int = 8,
+        minHeightDp: Int = 38,
+        padH: Int = 11,
+        padV: Int = 6,
         onClick: () -> Unit
     ): TextView {
         return TextView(this).apply {
             text = label
             setTextColor(textColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            background = buildRipplePillDrawable(bgColor, 18f)
+            background = buildRipplePillDrawable(bgColor, 15f)
             gravity = Gravity.CENTER
             minHeight = dp(minHeightDp)
             setPadding(dp(padH), dp(padV), dp(padH), dp(padV))
@@ -619,8 +617,8 @@ class FloatingOverlayService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginStart = dp(3)
-                marginEnd = dp(3)
+                marginStart = dp(2.5f).toInt()
+                marginEnd = dp(2.5f).toInt()
             }
             setOnClickListener { onClick() }
         }
@@ -629,17 +627,18 @@ class FloatingOverlayService : Service() {
     private fun createCompactTextAction(
         label: String,
         textColor: Int,
+        bgColor: Int,
         contentDesc: String,
-        sizeDp: Int = 44,
+        sizeDp: Int = 38,
         onClick: () -> Unit
     ): TextView {
         val touchSize = dp(sizeDp)
         return TextView(this).apply {
             text = label
             setTextColor(textColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            background = buildRipplePillDrawable(Color.argb(30, 148, 163, 184), 22f)
+            background = buildRipplePillDrawable(bgColor, 19f)
             gravity = Gravity.CENTER
             contentDescription = contentDesc
             layoutParams = LinearLayout.LayoutParams(touchSize, touchSize).apply {
@@ -652,18 +651,19 @@ class FloatingOverlayService : Service() {
     private fun createActionButton(
         iconRes: Int,
         tintColor: Int,
+        bgColor: Int,
         contentDesc: String,
-        sizeDp: Int = 44,
+        sizeDp: Int = 38,
         onClick: () -> Unit
     ): ImageButton {
         val touchSize = dp(sizeDp)
         return ImageButton(this).apply {
             setImageResource(iconRes)
             setColorFilter(tintColor)
-            background = buildRipplePillDrawable(Color.argb(30, 244, 63, 94), 22f)
+            background = buildRipplePillDrawable(bgColor, 19f)
             contentDescription = contentDesc
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setPadding(dp(9), dp(9), dp(9), dp(9))
             layoutParams = LinearLayout.LayoutParams(touchSize, touchSize).apply {
                 marginStart = dp(3)
             }
@@ -790,13 +790,13 @@ class FloatingOverlayService : Service() {
         val view = controlBarView ?: return
         val params = controlBarParams ?: return
         val (availW, availH) = currentDisplayBounds()
-        val viewW = (if (view.width > 0) view.width else view.measuredWidth).takeIf { it > 0 } ?: dp(220)
-        val viewH = (if (view.height > 0) view.height else view.measuredHeight).takeIf { it > 0 } ?: dp(84)
+        val viewW = (if (view.width > 0) view.width else view.measuredWidth).takeIf { it > 0 } ?: dp(180)
+        val viewH = (if (view.height > 0) view.height else view.measuredHeight).takeIf { it > 0 } ?: dp(64)
         val pad = dp(8)
         val maxX = (availW - viewW - pad).coerceAtLeast(pad)
         val maxY = (availH - viewH - pad).coerceAtLeast(pad)
-        val targetX = if (recenter) dp(16).coerceIn(pad, maxX) else params.x.coerceIn(pad, maxX)
-        val targetY = if (recenter) dp(24).coerceIn(pad, maxY) else params.y.coerceIn(pad, maxY)
+        val targetX = if (recenter) dp(90).coerceIn(pad, maxX) else params.x.coerceIn(pad, maxX)
+        val targetY = if (recenter) dp(44).coerceIn(pad, maxY) else params.y.coerceIn(pad, maxY)
         val changed = params.x != targetX || params.y != targetY
         params.x = targetX
         params.y = targetY
@@ -885,7 +885,7 @@ class FloatingOverlayService : Service() {
                     val allowDebugForState = state is SolverState.Analyzed ||
                         state is SolverState.Executing ||
                         (config.showDebugOverlay && state is SolverState.Idle)
-                    val showArrows = allowDebugForState && (previewVisible || config.showDebugOverlay) && plan != null
+                    val showArrows = allowDebugForState && previewVisible && plan != null
                     debugOverlayView?.visibility = if (showArrows) View.VISIBLE else View.GONE
                     controlBarView?.post {
                         clampControlBarPosition(recenter = false)
@@ -896,23 +896,29 @@ class FloatingOverlayService : Service() {
                 val currentStep = (state as? SolverState.Executing)?.currentStep ?: -1
                 debugOverlayView?.updatePlan(plan, currentStep)
 
-                toggleArrowsButton?.alpha = if (plan != null) 1f else 0.45f
-                toggleArrowsButton?.text = if (previewVisible || config.showDebugOverlay) "Hide" else "Arrows"
-
-                val cyanAccent = Color.rgb(34, 211, 238)
+                val ogNavy = Color.rgb(12, 24, 56)
+                val ogBlue = Color.rgb(34, 123, 255)
+                val ogSoftBlueBg = Color.rgb(235, 243, 255)
+                val ogSoftPillBg = Color.rgb(238, 242, 248)
+                val ogBorder = Color.rgb(209, 219, 232)
                 val emeraldAccent = Color.rgb(16, 185, 129)
                 val amberAccent = Color.rgb(245, 158, 11)
-                val coralAccent = Color.rgb(244, 63, 94)
+                val coralAccent = Color.rgb(239, 68, 68)
 
-                fun applyAccentTheme(accentColor: Int, quickPauseVisible: Boolean, quickPauseLabel: String = "❚❚", quickPauseDesc: String = "Pause solver") {
-                    expandedBg?.setStroke(dp(1.25f).toInt(), accentColor)
-                    minimizedBg?.setStroke(dp(1.6f).toInt(), accentColor)
-                    minimizedIconView?.setColorFilter(accentColor)
-                    minimizedQuickPauseBtn?.apply {
-                        visibility = if (quickPauseVisible) View.VISIBLE else View.GONE
-                        text = quickPauseLabel
-                        contentDescription = quickPauseDesc
-                    }
+                toggleArrowsButton?.apply {
+                    alpha = if (plan != null) 1f else 0.55f
+                    text = if (previewVisible) "Hide" else "Arrows"
+                    background = buildRipplePillDrawable(
+                        if (previewVisible) ogSoftBlueBg else ogSoftPillBg,
+                        15f
+                    )
+                    setTextColor(if (previewVisible) ogBlue else ogNavy)
+                }
+
+                fun applyAccentTheme(borderColor: Int, iconTint: Int = ogNavy) {
+                    expandedBg?.setStroke(dp(1.25f).toInt(), borderColor)
+                    minimizedBg?.setStroke(dp(1.15f).toInt(), borderColor)
+                    minimizedIconView?.setColorFilter(iconTint)
                 }
 
                 when (state) {
@@ -920,28 +926,28 @@ class FloatingOverlayService : Service() {
                         statusTextView?.text = "Ready"
                         minimizedStatusView?.text = "Ready"
                         runPauseButton?.text = "▶ Run"
-                        runPauseButton?.background = buildRipplePillDrawable(emeraldAccent, 18f)
-                        runPauseButton?.setTextColor(Color.rgb(6, 11, 24))
+                        runPauseButton?.background = buildRipplePillDrawable(emeraldAccent, 15f)
+                        runPauseButton?.setTextColor(Color.WHITE)
                         analyzeButton?.isEnabled = true
-                        applyAccentTheme(cyanAccent, quickPauseVisible = false)
+                        applyAccentTheme(ogBorder, ogNavy)
                     }
                     is SolverState.Capturing -> {
                         statusTextView?.text = "Capture…"
                         minimizedStatusView?.text = "Scan…"
                         runPauseButton?.text = "❚❚ Pause"
-                        runPauseButton?.background = buildRipplePillDrawable(amberAccent, 18f)
-                        runPauseButton?.setTextColor(Color.rgb(6, 11, 24))
+                        runPauseButton?.background = buildRipplePillDrawable(amberAccent, 15f)
+                        runPauseButton?.setTextColor(Color.WHITE)
                         analyzeButton?.isEnabled = false
-                        applyAccentTheme(cyanAccent, quickPauseVisible = true, quickPauseLabel = "❚❚", quickPauseDesc = "Pause solver")
+                        applyAccentTheme(ogBlue, ogBlue)
                     }
                     is SolverState.Analyzing -> {
                         statusTextView?.text = "Scanning…"
                         minimizedStatusView?.text = "Scan…"
                         runPauseButton?.text = "❚❚ Pause"
-                        runPauseButton?.background = buildRipplePillDrawable(amberAccent, 18f)
-                        runPauseButton?.setTextColor(Color.rgb(6, 11, 24))
+                        runPauseButton?.background = buildRipplePillDrawable(amberAccent, 15f)
+                        runPauseButton?.setTextColor(Color.WHITE)
                         analyzeButton?.isEnabled = false
-                        applyAccentTheme(cyanAccent, quickPauseVisible = true, quickPauseLabel = "❚❚", quickPauseDesc = "Pause solver")
+                        applyAccentTheme(ogBlue, ogBlue)
                     }
                     is SolverState.Analyzed -> {
                         val badge = if (state.unresolvedCount == 0) {
@@ -950,83 +956,62 @@ class FloatingOverlayService : Service() {
                             "${state.arrowCount} (${state.unresolvedCount}?)"
                         }
                         statusTextView?.text = badge
-                        minimizedStatusView?.text = badge
+                        minimizedStatusView?.text = "${state.arrowCount}"
                         runPauseButton?.text = "▶ Run All"
-                        runPauseButton?.background = buildRipplePillDrawable(emeraldAccent, 18f)
-                        runPauseButton?.setTextColor(Color.rgb(6, 11, 24))
+                        runPauseButton?.background = buildRipplePillDrawable(emeraldAccent, 15f)
+                        runPauseButton?.setTextColor(Color.WHITE)
                         analyzeButton?.isEnabled = true
-                        applyAccentTheme(emeraldAccent, quickPauseVisible = false)
+                        applyAccentTheme(emeraldAccent, emeraldAccent)
                     }
                     is SolverState.Executing -> {
                         val prog = "${state.currentStep}/${state.totalSteps}"
                         statusTextView?.text = prog
                         minimizedStatusView?.text = prog
                         runPauseButton?.text = "❚❚ Pause"
-                        runPauseButton?.background = buildRipplePillDrawable(amberAccent, 18f)
-                        runPauseButton?.setTextColor(Color.rgb(6, 11, 24))
+                        runPauseButton?.background = buildRipplePillDrawable(amberAccent, 15f)
+                        runPauseButton?.setTextColor(Color.WHITE)
                         analyzeButton?.isEnabled = false
-                        applyAccentTheme(cyanAccent, quickPauseVisible = true, quickPauseLabel = "❚❚", quickPauseDesc = "Pause solver")
+                        applyAccentTheme(ogBlue, ogBlue)
                     }
                     is SolverState.Paused -> {
-                        if (state.waitingForPopupClear) {
-                            statusTextView?.text = "Popup Watch"
-                            minimizedStatusView?.text = "Watch…"
-                            runPauseButton?.text = "❚❚ Pause"
-                            runPauseButton?.background = buildRipplePillDrawable(amberAccent, 18f)
-                            runPauseButton?.setTextColor(Color.rgb(6, 11, 24))
-                            applyAccentTheme(amberAccent, quickPauseVisible = true, quickPauseLabel = "❚❚", quickPauseDesc = "Pause popup watch")
-                        } else {
-                            val isGameNeeded = state.reason.contains("Arrow Puzzle", ignoreCase = true)
-                            val isMenuStop = state.reason.contains("Menu", ignoreCase = true) ||
-                                state.reason.contains("exited", ignoreCase = true)
-                            val isPopup = state.reason.contains("Popup", ignoreCase = true) ||
-                                state.reason.contains("Dialog", ignoreCase = true) ||
-                                state.reason.contains("Lives", ignoreCase = true) ||
-                                state.reason.contains("Ad ", ignoreCase = true)
-                            val (statusLabel, chipLabel) = when {
-                                isGameNeeded -> "Open Game" to "Game?"
-                                isMenuStop -> "Menu Stop" to "Menu"
-                                isPopup -> "Popup Stop" to "Popup!"
-                                else -> "Paused (${state.totalSteps})" to "Paused"
-                            }
-                            statusTextView?.text = statusLabel
-                            minimizedStatusView?.text = chipLabel
-                            runPauseButton?.text = "▶ Resume"
-                            runPauseButton?.background = buildRipplePillDrawable(emeraldAccent, 18f)
-                            runPauseButton?.setTextColor(Color.rgb(6, 11, 24))
-                            applyAccentTheme(amberAccent, quickPauseVisible = true, quickPauseLabel = "▶", quickPauseDesc = "Resume solver")
+                        val isGameNeeded = state.reason.contains("Arrow Puzzle", ignoreCase = true)
+                        val isMenuStop = state.reason.contains("Menu", ignoreCase = true) ||
+                            state.reason.contains("exited", ignoreCase = true)
+                        val isPopup = state.reason.contains("Popup", ignoreCase = true) ||
+                            state.reason.contains("Dialog", ignoreCase = true) ||
+                            state.reason.contains("Lives", ignoreCase = true) ||
+                            state.reason.contains("Ad ", ignoreCase = true)
+                        val (statusLabel, chipLabel) = when {
+                            isGameNeeded -> "Open Game" to "Game?"
+                            isMenuStop -> "Menu Stop" to "Menu"
+                            isPopup -> "Popup Stop" to "Popup"
+                            else -> "Paused (${state.totalSteps})" to "Paused"
                         }
-                        analyzeButton?.isEnabled = true
-                    }
-                    is SolverState.WaitingForNextLevel -> {
-                        val statusLabel = if (state.countdownSec > 0) "Next in ${state.countdownSec}s" else "Watching Next…"
-                        val chipLabel = if (state.countdownSec > 0) "Next ${state.countdownSec}s" else "Next Lvl…"
                         statusTextView?.text = statusLabel
                         minimizedStatusView?.text = chipLabel
-                        runPauseButton?.text = "❚❚ Pause"
-                        runPauseButton?.background = buildRipplePillDrawable(amberAccent, 18f)
-                        runPauseButton?.setTextColor(Color.rgb(6, 11, 24))
-                        analyzeButton?.isEnabled = false
-                        applyAccentTheme(cyanAccent, quickPauseVisible = true, quickPauseLabel = "❚❚", quickPauseDesc = "Pause next level wait")
+                        runPauseButton?.text = "▶ Resume"
+                        runPauseButton?.background = buildRipplePillDrawable(emeraldAccent, 15f)
+                        runPauseButton?.setTextColor(Color.WHITE)
+                        applyAccentTheme(amberAccent, amberAccent)
+                        analyzeButton?.isEnabled = true
                     }
                     is SolverState.Completed -> {
-                        val doneText = "Done ${state.solvedCount}"
-                        statusTextView?.text = doneText
-                        minimizedStatusView?.text = doneText
+                        statusTextView?.text = "Done"
+                        minimizedStatusView?.text = "Done"
                         runPauseButton?.text = "▶ Run"
-                        runPauseButton?.background = buildRipplePillDrawable(emeraldAccent, 18f)
-                        runPauseButton?.setTextColor(Color.rgb(6, 11, 24))
+                        runPauseButton?.background = buildRipplePillDrawable(emeraldAccent, 15f)
+                        runPauseButton?.setTextColor(Color.WHITE)
                         analyzeButton?.isEnabled = true
-                        applyAccentTheme(emeraldAccent, quickPauseVisible = false)
+                        applyAccentTheme(emeraldAccent, emeraldAccent)
                     }
                     is SolverState.Error -> {
                         statusTextView?.text = "Retry"
-                        minimizedStatusView?.text = "Error"
+                        minimizedStatusView?.text = "Retry"
                         runPauseButton?.text = "▶ Run"
-                        runPauseButton?.background = buildRipplePillDrawable(emeraldAccent, 18f)
-                        runPauseButton?.setTextColor(Color.rgb(6, 11, 24))
+                        runPauseButton?.background = buildRipplePillDrawable(emeraldAccent, 15f)
+                        runPauseButton?.setTextColor(Color.WHITE)
                         analyzeButton?.isEnabled = true
-                        applyAccentTheme(coralAccent, quickPauseVisible = false)
+                        applyAccentTheme(coralAccent, coralAccent)
                     }
                 }
                 } catch (ce: CancellationException) {

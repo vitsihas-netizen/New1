@@ -15,14 +15,14 @@ class DebugBoardOverlayView(context: Context) : View(context) {
     private var activeStepIndex: Int = -1
 
     private val roiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(175, 34, 211, 238)
+        color = Color.argb(170, 34, 123, 255)
         style = Paint.Style.STROKE
         strokeWidth = 3.5f
         pathEffect = DashPathEffect(floatArrayOf(16f, 10f), 0f)
     }
 
     private val arrowVectorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(185, 16, 185, 129) // bright emerald green
+        color = Color.argb(190, 16, 185, 129) // emerald green
         style = Paint.Style.STROKE
         strokeWidth = 4.5f
         strokeCap = Paint.Cap.ROUND
@@ -30,7 +30,7 @@ class DebugBoardOverlayView(context: Context) : View(context) {
     }
 
     private val cycleVectorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(190, 245, 158, 11) // amber warning for blocked/cycle
+        color = Color.argb(195, 245, 158, 11) // amber warning for blocked/cycle
         style = Paint.Style.STROKE
         strokeWidth = 4.5f
         strokeCap = Paint.Cap.ROUND
@@ -38,7 +38,7 @@ class DebugBoardOverlayView(context: Context) : View(context) {
     }
 
     private val activeVectorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(195, 34, 211, 238) // cyan highlight
+        color = Color.argb(220, 34, 123, 255) // OG royal blue highlight
         style = Paint.Style.STROKE
         strokeWidth = 5.5f
         strokeCap = Paint.Cap.ROUND
@@ -46,22 +46,22 @@ class DebugBoardOverlayView(context: Context) : View(context) {
     }
 
     private val tapDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(185, 16, 185, 129)
+        color = Color.argb(190, 16, 185, 129)
         style = Paint.Style.FILL
     }
 
     private val cycleDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(190, 245, 158, 11)
+        color = Color.argb(195, 245, 158, 11)
         style = Paint.Style.FILL
     }
 
     private val activeDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(195, 34, 211, 238)
+        color = Color.argb(220, 34, 123, 255)
         style = Paint.Style.FILL
     }
 
     private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(175, 11, 19, 43)
+        color = Color.argb(210, 12, 24, 56)
         style = Paint.Style.FILL
     }
 

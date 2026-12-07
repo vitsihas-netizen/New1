@@ -71,10 +71,8 @@ data class SolverConfig(
     val autoResizeBox: Boolean = true,
     val darkThreshold: Int = 0, // 0 = auto adaptive
     val reverifyEveryN: Int = 0, // 0 = seamless all-at-once pass
-    val showDebugOverlay: Boolean = false,
-    val autoContinueNextBatch: Boolean = true,
-    val autoPlayNextLevel: Boolean = true,
-    val nextLevelWaitSec: Int = 5
+    val showArrowPreview: Boolean = true,
+    val showDebugOverlay: Boolean = false
 )
 
 sealed class SolverState {
@@ -94,13 +92,7 @@ sealed class SolverState {
     data class Paused(
         val currentStep: Int,
         val totalSteps: Int,
-        val reason: String = "Paused by user",
-        val waitingForPopupClear: Boolean = false
-    ) : SolverState()
-    data class WaitingForNextLevel(
-        val lastSolvedCount: Int,
-        val levelsCleared: Int = 1,
-        val countdownSec: Int = 0
+        val reason: String = "Paused by user"
     ) : SolverState()
     data class Completed(
         val solvedCount: Int,

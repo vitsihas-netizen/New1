@@ -2,37 +2,38 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Cyber-Lab Slate & Cyan-Cobalt Palette
-val MidnightCanvas = Color(0xFF070C18)
-val SlateSurface = Color(0xFF0F172A)
-val SlateSurfaceElevated = Color(0xFF17223B)
-val SlateSurfaceHigh = Color(0xFF1E2D4D)
-val SlateOutline = Color(0xFF2D4066)
+// OG Arrow Puzzle Palette (Crisp White, Deep Navy Ink, Royal Blue CTA, Coral Heart Red)
+val MidnightCanvas = Color(0xFF0A1226)
+val SlateSurface = Color(0xFF111C36)
+val SlateSurfaceElevated = Color(0xFF182647)
+val SlateSurfaceHigh = Color(0xFF21325A)
+val SlateOutline = Color(0xFF314675)
 
-val CyanPulse = Color(0xFF22D3EE)
-val CyanDeep = Color(0xFF0891B2)
-val CyanContainerDark = Color(0xFF0E3A4D)
+val CyanPulse = Color(0xFF227BFF)      // OG Royal Blue
+val CyanDeep = Color(0xFF165ECC)
+val CyanContainerDark = Color(0xFF142E5C)
 
-val CobaltPrimary = Color(0xFF3B82F6)
-val CobaltContainerDark = Color(0xFF172D56)
+val CobaltPrimary = Color(0xFF0C1838)  // OG Arrow Deep Navy
+val CobaltContainerDark = Color(0xFF1A2B52)
 
 val EmeraldReady = Color(0xFF10B981)
 val EmeraldContainerDark = Color(0xFF0B3B2E)
 
-val AmberWarn = Color(0xFFF59E0B)
+val AmberWarn = Color(0xFFD97706)
 val AmberContainerDark = Color(0xFF422C06)
 
-val CoralError = Color(0xFFF43F5E)
+val CoralError = Color(0xFFFF3B4E)     // OG Heart Coral Red
 val CoralContainerDark = Color(0xFF4C1120)
 
 val TextPrimaryDark = Color(0xFFF1F5F9)
 val TextSecondaryDark = Color(0xFF94A3B8)
 
-// Light mode crisp technical lab colors
-val LightCanvas = Color(0xFFF4F7FB)
+// OG Arrow Puzzle Light Aesthetic (Primary)
+val LightCanvas = Color(0xFFF7F9FC)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFE6EEF8)
-val LightOutline = Color(0xFFCBD5E1)
-val CobaltLight = Color(0xFF0284C7)
-val TextPrimaryLight = Color(0xFF0F172A)
-val TextSecondaryLight = Color(0xFF475569)
+val LightSurfaceVariant = Color(0xFFEEF2F8)
+val LightSurfaceHigh = Color(0xFFE3EAF4)
+val LightOutline = Color(0xFFD2DCEB)
+val CobaltLight = Color(0xFF227BFF)
+val TextPrimaryLight = Color(0xFF0C1838)
+val TextSecondaryLight = Color(0xFF5A6B86)

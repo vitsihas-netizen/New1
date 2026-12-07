@@ -249,9 +249,25 @@ class PuzzleSolverTest {
     }
 
     @Test
-    fun `default config waits 5 seconds before auto-playing next level`() {
+    fun `arrow preview defaults to enabled and stays hidden once toggled off`() {
         val defaultCfg = SolverConfig()
-        assertEquals(5, defaultCfg.nextLevelWaitSec)
+        assertTrue(defaultCfg.showArrowPreview)
+        assertFalse(defaultCfg.showDebugOverlay)
+
+        com.example.service.SolverController.updateConfig(defaultCfg)
+        assertTrue(com.example.service.SolverController.previewPlanVisible.value)
+
+        com.example.service.SolverController.togglePreviewPlanVisible()
+        assertFalse(com.example.service.SolverController.previewPlanVisible.value)
+        assertFalse(com.example.service.SolverController.config.value.showArrowPreview)
+
+        // Simulating stopSolving or re-updating box bounds must keep arrows hidden
+        com.example.service.SolverController.updateManualBox(0.05f, 0.18f, 0.95f, 0.80f)
+        com.example.service.SolverController.stopSolving()
+        assertFalse(com.example.service.SolverController.previewPlanVisible.value)
+
+        // Restore default for other tests
+        com.example.service.SolverController.setPreviewPlanVisible(true)
     }
 
     @Test

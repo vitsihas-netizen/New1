@@ -32,7 +32,7 @@ object SolverController {
     private val _isEditingBox = MutableStateFlow(false)
     val isEditingBox: StateFlow<Boolean> = _isEditingBox.asStateFlow()
 
-    private val _previewPlanVisible = MutableStateFlow(false)
+    private val _previewPlanVisible = MutableStateFlow(true)
     val previewPlanVisible: StateFlow<Boolean> = _previewPlanVisible.asStateFlow()
 
     private val _lastSolvePlan = MutableStateFlow<SolvePlan?>(null)
@@ -139,7 +139,6 @@ object SolverController {
         _overlayRunning.value = running
         if (!running) {
             _isEditingBox.value = false
-            _previewPlanVisible.value = false
             _overlayMinimized.value = false
             resetTransientOverlayFlags()
             controlBarScreenRect = null
@@ -172,10 +171,17 @@ object SolverController {
 
     fun setPreviewPlanVisible(visible: Boolean) {
         _previewPlanVisible.value = visible
+        updateConfigAndPersist {
+            it.copy(
+                showArrowPreview = visible,
+                showDebugOverlay = if (!visible) false else it.showDebugOverlay
+            )
+        }
     }
 
     fun togglePreviewPlanVisible() {
-        _previewPlanVisible.value = !_previewPlanVisible.value
+        val next = !_previewPlanVisible.value
+        setPreviewPlanVisible(next)
     }
 
     fun openBoxEditor() {
@@ -188,11 +194,13 @@ object SolverController {
 
     fun updateConfig(newConfig: SolverConfig) {
         _config.value = newConfig
+        _previewPlanVisible.value = newConfig.showArrowPreview || newConfig.showDebugOverlay
     }
 
     fun updateConfigAndPersist(transform: (SolverConfig) -> SolverConfig) {
         val updated = transform(_config.value)
         _config.value = updated
+        _previewPlanVisible.value = updated.showArrowPreview || updated.showDebugOverlay
         persistConfigCallback?.invoke(updated)
     }
 
@@ -283,15 +291,8 @@ object SolverController {
                     service.startSolving()
                 }
             }
-            is SolverState.Paused -> {
-                if (state.waitingForPopupClear) {
-                    service.pauseSolving()
-                } else {
-                    service.resumeSolving()
-                }
-            }
+            is SolverState.Paused -> service.resumeSolving()
             is SolverState.Executing,
-            is SolverState.WaitingForNextLevel,
             is SolverState.Capturing,
             is SolverState.Analyzing -> service.pauseSolving()
             else -> service.startSolving()
@@ -308,7 +309,6 @@ object SolverController {
 
     fun stopSolving() {
         _isEditingBox.value = false
-        _previewPlanVisible.value = false
         resetTransientOverlayFlags()
         accessibilityServiceRef?.get()?.stopSolving()
         _solverState.value = SolverState.Idle

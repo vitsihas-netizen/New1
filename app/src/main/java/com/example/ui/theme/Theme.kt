@@ -48,12 +48,12 @@ private val DarkColorScheme = darkColorScheme(
 private val LightColorScheme = lightColorScheme(
     primary = CobaltLight,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE0F2FE),
-    onPrimaryContainer = Color(0xFF0C4A6E),
+    primaryContainer = Color(0xFFE8F1FF),
+    onPrimaryContainer = Color(0xFF0C1838),
     secondary = CobaltPrimary,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFDBEAFE),
-    onSecondaryContainer = Color(0xFF1E3A8A),
+    secondaryContainer = Color(0xFFEEF2F8),
+    onSecondaryContainer = Color(0xFF0C1838),
     tertiary = EmeraldReady,
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFD1FAE5),
@@ -64,11 +64,15 @@ private val LightColorScheme = lightColorScheme(
     onSurface = TextPrimaryLight,
     surfaceVariant = LightSurfaceVariant,
     onSurfaceVariant = TextSecondaryLight,
+    surfaceContainerLowest = LightSurface,
+    surfaceContainerLow = LightCanvas,
+    surfaceContainer = LightSurfaceVariant,
+    surfaceContainerHigh = LightSurfaceHigh,
     outline = LightOutline,
-    outlineVariant = LightOutline.copy(alpha = 0.6f),
+    outlineVariant = LightOutline.copy(alpha = 0.7f),
     error = CoralError,
     onError = Color.White,
-    errorContainer = Color(0xFFFFE4E6),
+    errorContainer = Color(0xFFFFE6E9),
     onErrorContainer = Color(0xFF9F1239)
 )
 
@@ -81,7 +85,7 @@ val AppShapes = Shapes(
 
 @Composable
 fun ArrowSolverTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = false,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
