@@ -53,11 +53,15 @@ object SolverController {
         private set
 
     @Volatile
+    var isNearOverlayTapActive: Boolean = false
+        private set
+
+    @Volatile
     var hiddenForCaptureSinceUptimeMs: Long = 0L
         private set
 
     @Volatile
-    private var lastTapDispatchEndUptimeMs: Long = 0L
+    private var lastNearOverlayTapEndUptimeMs: Long = 0L
 
     private var accessibilityServiceRef: WeakReference<PuzzleSolverAccessibilityService>? = null
     private var overlayServiceRef: WeakReference<FloatingOverlayService>? = null
@@ -110,22 +114,24 @@ object SolverController {
         controlBarPassThroughCallback?.invoke(passThrough)
     }
 
-    fun markTapDispatchActive(active: Boolean) {
+    fun markTapDispatchActive(active: Boolean, nearOverlay: Boolean = false) {
         isTapDispatchActive = active
-        if (!active) {
-            lastTapDispatchEndUptimeMs = SystemClock.uptimeMillis()
+        isNearOverlayTapActive = active && nearOverlay
+        if (!active && nearOverlay) {
+            lastNearOverlayTapEndUptimeMs = SystemClock.uptimeMillis()
         }
     }
 
     fun shouldIgnoreOverlayClick(): Boolean {
-        if (isTapDispatchActive) return true
-        return (SystemClock.uptimeMillis() - lastTapDispatchEndUptimeMs) < 150L
+        if (isNearOverlayTapActive) return true
+        return (SystemClock.uptimeMillis() - lastNearOverlayTapEndUptimeMs) < 35L
     }
 
     fun resetTransientOverlayFlags() {
         _overlayHiddenForCapture.value = false
         hiddenForCaptureSinceUptimeMs = 0L
         isTapDispatchActive = false
+        isNearOverlayTapActive = false
         setControlBarPassThrough(false)
     }
 
@@ -268,7 +274,7 @@ object SolverController {
             _solverState.value = SolverState.Error("Enable Accessibility Service first")
             return
         }
-        when (_solverState.value) {
+        when (val state = _solverState.value) {
             is SolverState.Analyzed -> {
                 val plan = _lastSolvePlan.value
                 if (plan != null && plan.orderedSteps.isNotEmpty()) {
@@ -277,9 +283,17 @@ object SolverController {
                     service.startSolving()
                 }
             }
-            is SolverState.Paused -> service.resumeSolving()
-            is SolverState.Executing -> service.pauseSolving()
-            is SolverState.Capturing, is SolverState.Analyzing -> Unit
+            is SolverState.Paused -> {
+                if (state.waitingForPopupClear) {
+                    service.pauseSolving()
+                } else {
+                    service.resumeSolving()
+                }
+            }
+            is SolverState.Executing,
+            is SolverState.WaitingForNextLevel,
+            is SolverState.Capturing,
+            is SolverState.Analyzing -> service.pauseSolving()
             else -> service.startSolving()
         }
     }

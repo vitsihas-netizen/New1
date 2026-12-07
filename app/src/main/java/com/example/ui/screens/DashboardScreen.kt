@@ -179,7 +179,11 @@ private fun HeroEngineCard(
         is SolverState.Analyzing -> CobaltPrimary to "Running Vision…"
         is SolverState.Analyzed -> EmeraldReady to "Analyzed ${solverState.arrowCount} arrows"
         is SolverState.Paused -> AmberWarn to solverState.reason
-        is SolverState.WaitingForNextLevel -> CyanPulse to "Cleared ${solverState.levelsCleared} • Watching Next Level…"
+        is SolverState.WaitingForNextLevel -> CyanPulse to if (solverState.countdownSec > 0) {
+            "New level detected • Starting in ${solverState.countdownSec}s…"
+        } else {
+            "Cleared ${solverState.levelsCleared} • Watching Next Level…"
+        }
         is SolverState.Completed -> EmeraldReady to "Cleared ${solverState.solvedCount} arrows"
         is SolverState.Error -> CoralError to solverState.message
         is SolverState.Idle -> when {

@@ -93,7 +93,8 @@ sealed class SolverState {
     data class Paused(
         val currentStep: Int,
         val totalSteps: Int,
-        val reason: String = "Paused by user"
+        val reason: String = "Paused by user",
+        val waitingForPopupClear: Boolean = false
     ) : SolverState()
     data class WaitingForNextLevel(
         val lastSolvedCount: Int,

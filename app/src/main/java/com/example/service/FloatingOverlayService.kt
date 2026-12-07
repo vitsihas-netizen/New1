@@ -629,7 +629,7 @@ class FloatingOverlayService : Service() {
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
 
         view.setOnTouchListener { _, event ->
-            if (SolverController.isTapDispatchActive) return@setOnTouchListener false
+            if (isPassThroughActive) return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = params.x
@@ -686,7 +686,7 @@ class FloatingOverlayService : Service() {
                 SolverController.setOverlayHiddenForCapture(false)
             }
         }
-        if (!SolverController.isTapDispatchActive && isPassThroughActive) {
+        if (!SolverController.isNearOverlayTapActive && isPassThroughActive) {
             setControlBarTouchable(true)
         }
         if (!SolverController.overlayHiddenForCapture.value && !SolverController.isEditingBox.value) {
@@ -766,7 +766,7 @@ class FloatingOverlayService : Service() {
                     ) {
                         SolverController.setOverlayHiddenForCapture(false)
                     }
-                    if (!SolverController.isTapDispatchActive && isPassThroughActive) {
+                    if (!SolverController.isNearOverlayTapActive && isPassThroughActive) {
                         setControlBarTouchable(true)
                     }
                     ensureOverlaysAttached()
@@ -855,11 +855,13 @@ class FloatingOverlayService : Service() {
                     is SolverState.Capturing -> {
                         statusTextView?.text = "Capture…"
                         minimizedStatusView?.text = "Scan…"
+                        runPauseButton?.text = "❚❚ Pause"
                         analyzeButton?.isEnabled = false
                     }
                     is SolverState.Analyzing -> {
                         statusTextView?.text = "Scanning…"
                         minimizedStatusView?.text = "Scan…"
+                        runPauseButton?.text = "❚❚ Pause"
                         analyzeButton?.isEnabled = false
                     }
                     is SolverState.Analyzed -> {
@@ -881,13 +883,19 @@ class FloatingOverlayService : Service() {
                         analyzeButton?.isEnabled = false
                     }
                     is SolverState.Paused -> {
-                        val isPopup = state.reason.contains("Popup", ignoreCase = true) ||
-                            state.reason.contains("Dialog", ignoreCase = true) ||
-                            state.reason.contains("Lives", ignoreCase = true)
-                        val pausedText = if (isPopup) "Popup Stop" else "Paused (${state.totalSteps})"
-                        statusTextView?.text = pausedText
-                        minimizedStatusView?.text = if (isPopup) "Popup!" else "Paused"
-                        runPauseButton?.text = "▶ Resume"
+                        if (state.waitingForPopupClear) {
+                            statusTextView?.text = "Popup Watch"
+                            minimizedStatusView?.text = "Watch…"
+                            runPauseButton?.text = "❚❚ Pause"
+                        } else {
+                            val isPopup = state.reason.contains("Popup", ignoreCase = true) ||
+                                state.reason.contains("Dialog", ignoreCase = true) ||
+                                state.reason.contains("Lives", ignoreCase = true)
+                            val pausedText = if (isPopup) "Popup Stop" else "Paused (${state.totalSteps})"
+                            statusTextView?.text = pausedText
+                            minimizedStatusView?.text = if (isPopup) "Popup!" else "Paused"
+                            runPauseButton?.text = "▶ Resume"
+                        }
                         analyzeButton?.isEnabled = true
                     }
                     is SolverState.WaitingForNextLevel -> {

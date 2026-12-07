@@ -49,9 +49,19 @@ class VisionProcessor {
     fun detectPopupInBitmap(bitmap: Bitmap, excludedOverlayRect: BoardRect? = null): String? {
         val fullW = bitmap.width
         val fullH = bitmap.height
-        val fullPixels = IntArray(fullW * fullH)
-        bitmap.getPixels(fullPixels, 0, fullW, 0, 0, fullW, fullH)
-        return detectModalPopupOrOverlay(fullPixels, fullW, fullH, excludedOverlayRect)
+        if (fullW < 40 || fullH < 80) return null
+        val bandTop = (fullH * 0.28f).roundToInt().coerceIn(0, fullH - 1)
+        val bandBottom = (fullH * 0.80f).roundToInt().coerceIn(bandTop + 1, fullH)
+        val bandH = bandBottom - bandTop
+        val bandPixels = IntArray(fullW * bandH)
+        bitmap.getPixels(bandPixels, 0, fullW, 0, bandTop, fullW, bandH)
+        return detectModalPopupOrOverlay(
+            fullPixels = bandPixels,
+            fullW = fullW,
+            fullH = fullH,
+            excludedOverlayRect = excludedOverlayRect,
+            pixelYOffset = bandTop
+        )
     }
 
     /**
@@ -426,7 +436,8 @@ class VisionProcessor {
         fullPixels: IntArray,
         fullW: Int,
         fullH: Int,
-        excludedOverlayRect: BoardRect? = null
+        excludedOverlayRect: BoardRect? = null,
+        pixelYOffset: Int = 0
     ): String? {
         if (fullW < 40 || fullH < 80) return null
 
@@ -434,6 +445,8 @@ class VisionProcessor {
             val r = excludedOverlayRect ?: return false
             return x in (r.left - 6)..(r.right + 6) && y in (r.top - 6)..(r.bottom + 6)
         }
+
+        fun rowOffsetForScreenY(y: Int): Int = (y - pixelYOffset) * fullW
 
         val yStart = (fullH * 0.30f).roundToInt()
         val yEnd = (fullH * 0.70f).roundToInt()
@@ -443,7 +456,8 @@ class VisionProcessor {
         var pureBrightSamples = 0
 
         for (y in yStart until yEnd step 6) {
-            val rowOff = y * fullW
+            val rowOff = rowOffsetForScreenY(y)
+            if (rowOff < 0 || rowOff + fullW > fullPixels.size) continue
             for (x in (fullW * 0.01f).roundToInt()..(fullW * 0.035f).roundToInt() step 3) {
                 if (isExcluded(x, y)) continue
                 val c = fullPixels[rowOff + x]
@@ -469,7 +483,8 @@ class VisionProcessor {
             var centerBright = 0
             var centerSamples = 0
             for (y in (fullH * 0.35f).roundToInt() until (fullH * 0.65f).roundToInt() step 10) {
-                val rowOff = y * fullW
+                val rowOff = rowOffsetForScreenY(y)
+                if (rowOff < 0 || rowOff + fullW > fullPixels.size) continue
                 for (x in (fullW * 0.25f).roundToInt() until (fullW * 0.75f).roundToInt() step 10) {
                     if (isExcluded(x, y)) continue
                     val c = fullPixels[rowOff + x]
@@ -489,7 +504,8 @@ class VisionProcessor {
         val btnScanXStart = (fullW * 0.15f).roundToInt()
         val btnScanXEnd = (fullW * 0.85f).roundToInt()
         for (y in (fullH * 0.35f).roundToInt() until (fullH * 0.80f).roundToInt() step 4) {
-            val rowOff = y * fullW
+            val rowOff = rowOffsetForScreenY(y)
+            if (rowOff < 0 || rowOff + fullW > fullPixels.size) continue
             var vividRowPx = 0
             var maxRun = 0
             var curRun = 0
@@ -534,7 +550,8 @@ class VisionProcessor {
             var centerButtonLight = 0
             var centerSamples = 0
             for (y in (fullH * 0.28f).roundToInt() until (fullH * 0.72f).roundToInt() step 10) {
-                val rowOff = y * fullW
+                val rowOff = rowOffsetForScreenY(y)
+                if (rowOff < 0 || rowOff + fullW > fullPixels.size) continue
                 for (x in (fullW * 0.20f).roundToInt() until (fullW * 0.80f).roundToInt() step 10) {
                     if (isExcluded(x, y)) continue
                     val c = fullPixels[rowOff + x]
