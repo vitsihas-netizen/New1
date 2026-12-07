@@ -5,6 +5,8 @@ import com.example.model.SolverConfig
 import com.example.solver.PuzzleSolverEngine
 import com.example.vision.VisionProcessor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.BasicStroke
@@ -244,5 +246,96 @@ class PuzzleSolverTest {
         assertTrue("Expected redPixelCount > 0", plan.redPixelCount > 200)
         assertEquals(1, plan.arrows.count { it.isRed })
         assertEquals(2, plan.arrows.count { !it.isRed })
+    }
+
+    @Test
+    fun `default config waits 5 seconds before auto-playing next level`() {
+        val defaultCfg = SolverConfig()
+        assertEquals(5, defaultCfg.nextLevelWaitSec)
+    }
+
+    @Test
+    fun `health bar detector distinguishes active hearts from dimmed Out of Lives modal`() {
+        val activeFile = File("../public/assets/aistudio/Screenshot_20261206-190635_045916e3.png")
+            .takeIf { it.exists() } ?: File("public/assets/aistudio/Screenshot_20261206-190635_045916e3.png")
+        if (activeFile.exists()) {
+            val img = ImageIO.read(activeFile)
+            val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
+            val redCount = visionProcessor.countHealthBarRedHeartsInPixels(pixels, img.width, img.height)
+            assertTrue("Expected active hearts > 100, got $redCount", redCount > 100)
+            assertFalse(visionProcessor.hasHealthBarZeroHeartsModalInPixels(pixels, img.width, img.height))
+        }
+
+        val modalFile = File("../public/assets/aistudio/Screenshot_20261207-021628_08a53ba7.png")
+            .takeIf { it.exists() } ?: File("public/assets/aistudio/Screenshot_20261207-021628_08a53ba7.png")
+        if (modalFile.exists()) {
+            val img = ImageIO.read(modalFile)
+            val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
+            val redCount = visionProcessor.countHealthBarRedHeartsInPixels(pixels, img.width, img.height)
+            assertTrue("Expected empty hearts < 24 on modal, got $redCount", redCount in 0..23)
+            assertTrue(visionProcessor.hasHealthBarZeroHeartsModalInPixels(pixels, img.width, img.height))
+        }
+    }
+
+    @Test
+    fun `cropped popup band and dark mode modals are detected reliably`() {
+        val popupPaths = listOf(
+            "public/assets/aistudio/Screenshot_20261207-013924_ad7766b5.png",
+            "public/assets/aistudio/Screenshot_20261207-021628_08a53ba7.png",
+            "public/assets/aistudio/Screenshot_20261207-023931_9ec28060.png"
+        )
+        for (relPath in popupPaths) {
+            val popupFile = File("../$relPath").takeIf { it.exists() } ?: File(relPath)
+            if (!popupFile.exists()) continue
+            val img = ImageIO.read(popupFile)
+            val w = img.width
+            val h = img.height
+            val bandTop = (h * 0.24f).toInt().coerceIn(0, h - 1)
+            val bandBottom = (h * 0.86f).toInt().coerceIn(bandTop + 1, h)
+            val bandH = bandBottom - bandTop
+            val bandPixels = img.getRGB(0, bandTop, w, bandH, null, 0, w)
+            val bandReason = visionProcessor.detectModalPopupOrOverlay(
+                fullPixels = bandPixels,
+                fullW = w,
+                fullH = h,
+                excludedOverlayRect = null,
+                pixelYOffset = bandTop,
+                bufferLength = w * bandH
+            )
+            assertNotNull("Expected cropped popup band to detect modal on $relPath", bandReason)
+        }
+
+        // Synthetic Dark Mode modal (very dark backdrop + bright center dialog + blue button)
+        val darkImg = BufferedImage(1080, 1920, BufferedImage.TYPE_INT_ARGB)
+        val dg = darkImg.createGraphics()
+        dg.color = Color(14, 16, 22)
+        dg.fillRect(0, 0, 1080, 1920)
+        dg.color = Color(245, 247, 250)
+        dg.fillRoundRect(180, 620, 720, 620, 48, 48)
+        dg.color = Color(28, 132, 246)
+        dg.fillRoundRect(250, 1020, 580, 110, 44, 44)
+        dg.dispose()
+
+        val darkPixels = darkImg.getRGB(0, 0, darkImg.width, darkImg.height, null, 0, darkImg.width)
+        assertNotNull(visionProcessor.detectModalPopupOrOverlay(darkPixels, darkImg.width, darkImg.height))
+    }
+
+    @Test
+    fun `rejects colorful menu or non-board screen safely`() {
+        val img = BufferedImage(1080, 1920, BufferedImage.TYPE_INT_ARGB)
+        val g = img.createGraphics()
+        g.color = Color(246, 248, 252)
+        g.fillRect(0, 0, 1080, 1920)
+        // Colorful menu banner + green Play card + purple shop button inside center zone
+        g.color = Color(34, 197, 94)
+        g.fillRoundRect(160, 600, 760, 220, 40, 40)
+        g.color = Color(59, 130, 246)
+        g.fillRoundRect(160, 900, 760, 200, 40, 40)
+        g.dispose()
+
+        val pixels = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
+        val analysis = visionProcessor.analyzeFullImagePixels(pixels, img.width, img.height, SolverConfig())
+        assertNotNull("Expected menu/non-board screen to trigger pause guard", analysis.popupReason)
+        assertEquals(0, analysis.arrows.size)
     }
 }

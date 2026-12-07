@@ -17,10 +17,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +33,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -198,6 +203,135 @@ fun TuningSettingsScreen(
                             onUpdateConfig { it.copy(autoPlayNextLevel = checked) }
                         }
                     )
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Next Level Wait Timing",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (config.nextLevelWaitSec == 5) {
+                                            "Wait before solving each new level (default 5s)."
+                                        } else {
+                                            "Saved as ${config.nextLevelWaitSec}s • auto-applied every level."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { onUpdateConfig { it.copy(nextLevelWaitSec = 5) } },
+                                    enabled = config.nextLevelWaitSec != 5,
+                                    modifier = Modifier.testTag("reset_next_level_wait_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.RestartAlt,
+                                        contentDescription = "Reset wait timing to 5 seconds",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Reset 5s")
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            onUpdateConfig {
+                                                it.copy(nextLevelWaitSec = (it.nextLevelWaitSec - 1).coerceIn(1, 15))
+                                            }
+                                        },
+                                        enabled = config.nextLevelWaitSec > 1,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("next_level_wait_minus_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Remove,
+                                            contentDescription = "Decrease wait time"
+                                        )
+                                    }
+
+                                    Text(
+                                        text = "${config.nextLevelWaitSec}s",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = CyanPulse,
+                                        modifier = Modifier.testTag("next_level_wait_value")
+                                    )
+
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            onUpdateConfig {
+                                                it.copy(nextLevelWaitSec = (it.nextLevelWaitSec + 1).coerceIn(1, 15))
+                                            }
+                                        },
+                                        enabled = config.nextLevelWaitSec < 15,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("next_level_wait_plus_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = "Increase wait time"
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = if (config.nextLevelWaitSec == 5) "Default" else "Custom",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (config.nextLevelWaitSec == 5) EmeraldReady else CyanPulse
+                                )
+                            }
+
+                            Slider(
+                                value = config.nextLevelWaitSec.toFloat(),
+                                onValueChange = { v ->
+                                    onUpdateConfig { it.copy(nextLevelWaitSec = v.roundToInt().coerceIn(1, 15)) }
+                                },
+                                valueRange = 1f..15f,
+                                steps = 13,
+                                modifier = Modifier.testTag("next_level_wait_slider")
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(3, 5, 6, 7).forEach { sec ->
+                                    FilterChip(
+                                        selected = config.nextLevelWaitSec == sec,
+                                        onClick = { onUpdateConfig { it.copy(nextLevelWaitSec = sec) } },
+                                        label = { Text(if (sec == 5) "5s (Default)" else "${sec}s") },
+                                        modifier = Modifier.testTag("next_level_wait_chip_$sec")
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -210,7 +344,13 @@ fun TuningSettingsScreen(
                         .testTag("reset_defaults_button"),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("Reset Tuning Defaults")
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Reset Tuning Defaults (incl. 5s Wait)")
                 }
             }
         }

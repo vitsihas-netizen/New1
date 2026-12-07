@@ -34,6 +34,18 @@ data class VisionAnalysisResult(
 
 class VisionProcessor {
 
+    private val scratchBufferLocal = ThreadLocal<IntArray>()
+
+    private fun borrowPixelBuffer(requiredSize: Int): IntArray {
+        val existing = scratchBufferLocal.get()
+        if (existing != null && existing.size >= requiredSize) {
+            return existing
+        }
+        val allocated = IntArray(requiredSize)
+        scratchBufferLocal.set(allocated)
+        return allocated
+    }
+
     fun analyzeBitmap(
         bitmap: Bitmap,
         config: SolverConfig,
@@ -41,7 +53,8 @@ class VisionProcessor {
     ): VisionAnalysisResult {
         val fullW = bitmap.width
         val fullH = bitmap.height
-        val fullPixels = IntArray(fullW * fullH)
+        val needed = fullW * fullH
+        val fullPixels = borrowPixelBuffer(needed)
         bitmap.getPixels(fullPixels, 0, fullW, 0, 0, fullW, fullH)
         return analyzeFullImagePixels(fullPixels, fullW, fullH, config, excludedOverlayRect)
     }
@@ -50,22 +63,255 @@ class VisionProcessor {
         val fullW = bitmap.width
         val fullH = bitmap.height
         if (fullW < 40 || fullH < 80) return null
-        val bandTop = (fullH * 0.28f).roundToInt().coerceIn(0, fullH - 1)
-        val bandBottom = (fullH * 0.80f).roundToInt().coerceIn(bandTop + 1, fullH)
+
+        // Check top health bar + dimmed header first (fast <0.5ms cropped copy)
+        if (hasHealthBarZeroHeartsModal(bitmap, excludedOverlayRect)) {
+            return "Out of Lives — paused safely"
+        }
+
+        val bandTop = (fullH * 0.24f).roundToInt().coerceIn(0, fullH - 1)
+        val bandBottom = (fullH * 0.86f).roundToInt().coerceIn(bandTop + 1, fullH)
         val bandH = bandBottom - bandTop
-        val bandPixels = IntArray(fullW * bandH)
+        val bandPixels = borrowPixelBuffer(fullW * bandH)
         bitmap.getPixels(bandPixels, 0, fullW, 0, bandTop, fullW, bandH)
         return detectModalPopupOrOverlay(
             fullPixels = bandPixels,
             fullW = fullW,
             fullH = fullH,
             excludedOverlayRect = excludedOverlayRect,
-            pixelYOffset = bandTop
+            pixelYOffset = bandTop,
+            bufferLength = fullW * bandH
         )
     }
 
     /**
-     * Fast (<2ms) red-stroke counter inside the active puzzle board rectangle, ignoring our control bar.
+     * Counts bright red pixels inside the Arrow Puzzle top 3-heart health bar region (y=6.5%..13.5%, x=32%..68%).
+     * Returns -1 if occluded by our floating overlay, 0 if all hearts are empty/grey, or >0 if lives remain.
+     */
+    fun countHealthBarRedHearts(
+        bitmap: Bitmap,
+        excludedOverlayRect: BoardRect? = null
+    ): Int {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 60 || h < 100) return -1
+        val xStart = (w * 0.32f).roundToInt()
+        val xEnd = (w * 0.68f).roundToInt()
+        val yStart = (h * 0.065f).roundToInt()
+        val yEnd = (h * 0.135f).roundToInt()
+        val rw = xEnd - xStart
+        val rh = yEnd - yStart
+        if (rw <= 0 || rh <= 0) return -1
+
+        val pixels = borrowPixelBuffer(rw * rh)
+        bitmap.getPixels(pixels, 0, rw, xStart, yStart, rw, rh)
+        return countHeartRedInCrop(pixels, rw, rh, xStart, yStart, excludedOverlayRect)
+    }
+
+    fun countHealthBarRedHeartsInPixels(
+        fullPixels: IntArray,
+        fullW: Int,
+        fullH: Int,
+        excludedOverlayRect: BoardRect? = null
+    ): Int {
+        if (fullW < 60 || fullH < 100) return -1
+        val xStart = (fullW * 0.32f).roundToInt()
+        val xEnd = (fullW * 0.68f).roundToInt()
+        val yStart = (fullH * 0.065f).roundToInt()
+        val yEnd = (fullH * 0.135f).roundToInt()
+        var redCount = 0
+        var visibleSamples = 0
+        var totalSamples = 0
+        for (y in yStart until yEnd step 2) {
+            val rowOff = y * fullW
+            for (x in xStart until xEnd step 2) {
+                totalSamples++
+                if (excludedOverlayRect != null &&
+                    x in (excludedOverlayRect.left - 6)..(excludedOverlayRect.right + 6) &&
+                    y in (excludedOverlayRect.top - 6)..(excludedOverlayRect.bottom + 6)
+                ) {
+                    continue
+                }
+                visibleSamples++
+                val c = fullPixels[rowOff + x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                if (r > 175 && max(g, b) < 125 && (r - max(g, b)) > 65) {
+                    redCount += 4
+                }
+            }
+        }
+        if (totalSamples == 0 || visibleSamples < totalSamples * 0.55f) return -1
+        return redCount
+    }
+
+    private fun countHeartRedInCrop(
+        pixels: IntArray,
+        rw: Int,
+        rh: Int,
+        xStart: Int,
+        yStart: Int,
+        excludedOverlayRect: BoardRect?
+    ): Int {
+        var redCount = 0
+        var visibleSamples = 0
+        var totalSamples = 0
+        for (y in 0 until rh step 2) {
+            val sy = yStart + y
+            val rowOff = y * rw
+            for (x in 0 until rw step 2) {
+                totalSamples++
+                val sx = xStart + x
+                if (excludedOverlayRect != null &&
+                    sx in (excludedOverlayRect.left - 6)..(excludedOverlayRect.right + 6) &&
+                    sy in (excludedOverlayRect.top - 6)..(excludedOverlayRect.bottom + 6)
+                ) {
+                    continue
+                }
+                visibleSamples++
+                val c = pixels[rowOff + x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                if (r > 175 && max(g, b) < 125 && (r - max(g, b)) > 65) {
+                    redCount += 4
+                }
+            }
+        }
+        if (totalSamples == 0 || visibleSamples < totalSamples * 0.55f) return -1
+        return redCount
+    }
+
+    /**
+     * Checks whether the top heart bar shows 0 red hearts AND the surrounding header backdrop is dimmed
+     * (plus center modal card or center red heart), catching "Out of Lives!" even mid-fade or on dense boards.
+     */
+    fun hasHealthBarZeroHeartsModal(
+        bitmap: Bitmap,
+        excludedOverlayRect: BoardRect? = null
+    ): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 60 || h < 100) return false
+        val yStart = (h * 0.065f).roundToInt()
+        val yEnd = (h * 0.135f).roundToInt()
+        val xStart = (w * 0.16f).roundToInt()
+        val xEnd = (w * 0.84f).roundToInt()
+        val rw = xEnd - xStart
+        val rh = yEnd - yStart
+        if (rw <= 0 || rh <= 0) return false
+
+        val pixels = borrowPixelBuffer(rw * rh)
+        bitmap.getPixels(pixels, 0, rw, xStart, yStart, rw, rh)
+
+        val heartLeft = (w * 0.34f).roundToInt()
+        val heartRight = (w * 0.66f).roundToInt()
+        var heartVisible = 0
+        var heartTotal = 0
+        var heartRed = 0
+        var headerDimmed = 0
+        var headerBright = 0
+        var headerSamples = 0
+
+        for (y in 0 until rh step 2) {
+            val sy = yStart + y
+            val rowOff = y * rw
+            for (x in 0 until rw step 2) {
+                val sx = xStart + x
+                val excluded = excludedOverlayRect != null &&
+                    sx in (excludedOverlayRect.left - 6)..(excludedOverlayRect.right + 6) &&
+                    sy in (excludedOverlayRect.top - 6)..(excludedOverlayRect.bottom + 6)
+
+                val c = pixels[rowOff + x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+
+                if (sx in heartLeft..heartRight) {
+                    heartTotal++
+                    if (!excluded) {
+                        heartVisible++
+                        if (r > 175 && max(g, b) < 125 && (r - max(g, b)) > 65) {
+                            heartRed += 4
+                        }
+                    }
+                } else if (!excluded) {
+                    val lum = (r * 77 + g * 150 + b * 29) shr 8
+                    headerSamples++
+                    if (lum in 95..205) headerDimmed++
+                    if (lum >= 225) headerBright++
+                }
+            }
+        }
+
+        val heartsEmpty = heartTotal > 0 && heartVisible >= heartTotal * 0.55f && heartRed < 24
+        val topIsDimmed = headerSamples > 12 && headerDimmed > headerSamples * 0.65f && headerBright < headerSamples * 0.08f
+        return heartsEmpty && topIsDimmed
+    }
+
+    /**
+     * Full IntArray-backed version of the top 3-heart modal detector so analyzeFullImagePixels
+     * and offline tests catch dimmed "Out of Lives!" headers identically to live Bitmap checks.
+     */
+    fun hasHealthBarZeroHeartsModalInPixels(
+        fullPixels: IntArray,
+        fullW: Int,
+        fullH: Int,
+        excludedOverlayRect: BoardRect? = null
+    ): Boolean {
+        if (fullW < 60 || fullH < 100) return false
+        val yStart = (fullH * 0.065f).roundToInt()
+        val yEnd = (fullH * 0.135f).roundToInt()
+        val xStart = (fullW * 0.16f).roundToInt()
+        val xEnd = (fullW * 0.84f).roundToInt()
+        val heartLeft = (fullW * 0.34f).roundToInt()
+        val heartRight = (fullW * 0.66f).roundToInt()
+
+        var heartVisible = 0
+        var heartTotal = 0
+        var heartRed = 0
+        var headerDimmed = 0
+        var headerBright = 0
+        var headerSamples = 0
+
+        for (y in yStart until yEnd step 2) {
+            val rowOff = y * fullW
+            if (rowOff < 0 || rowOff + fullW > fullPixels.size) continue
+            for (x in xStart until xEnd step 2) {
+                val excluded = excludedOverlayRect != null &&
+                    x in (excludedOverlayRect.left - 6)..(excludedOverlayRect.right + 6) &&
+                    y in (excludedOverlayRect.top - 6)..(excludedOverlayRect.bottom + 6)
+
+                val c = fullPixels[rowOff + x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+
+                if (x in heartLeft..heartRight) {
+                    heartTotal++
+                    if (!excluded) {
+                        heartVisible++
+                        if (r > 175 && max(g, b) < 125 && (r - max(g, b)) > 65) {
+                            heartRed += 4
+                        }
+                    }
+                } else if (!excluded) {
+                    val lum = (r * 77 + g * 150 + b * 29) shr 8
+                    headerSamples++
+                    if (lum in 95..205) headerDimmed++
+                    if (lum >= 225) headerBright++
+                }
+            }
+        }
+
+        val heartsEmpty = heartTotal > 0 && heartVisible >= heartTotal * 0.55f && heartRed < 24
+        val topIsDimmed = headerSamples > 12 && headerDimmed > headerSamples * 0.65f && headerBright < headerSamples * 0.08f
+        return heartsEmpty && topIsDimmed
+    }
+
+    /**
+     * Fast (<1.5ms) red-stroke counter inside the active puzzle board rectangle, ignoring our control bar.
      * Used during live execution to detect immediately when an arrow fails and turns red.
      */
     fun countBoardRedPixels(
@@ -83,7 +329,7 @@ class VisionProcessor {
         val rh = bottom - top
         if (rw <= 0 || rh <= 0) return 0
 
-        val pixels = IntArray(rw * rh)
+        val pixels = borrowPixelBuffer(rw * rh)
         bitmap.getPixels(pixels, 0, rw, left, top, rw, rh)
 
         var redCount = 0
@@ -123,13 +369,13 @@ class VisionProcessor {
         if (w < 60 || h < 100) return false
         val xStart = (w * 0.36f).roundToInt()
         val xEnd = (w * 0.64f).roundToInt()
-        val yStart = (h * 0.42f).roundToInt()
+        val yStart = (h * 0.40f).roundToInt()
         val yEnd = (h * 0.62f).roundToInt()
         val rw = xEnd - xStart
         val rh = yEnd - yStart
         if (rw <= 0 || rh <= 0) return false
 
-        val pixels = IntArray(rw * rh)
+        val pixels = borrowPixelBuffer(rw * rh)
         bitmap.getPixels(pixels, 0, rw, xStart, yStart, rw, rh)
         var heartRedSamples = 0
         var totalSamples = 0
@@ -149,18 +395,18 @@ class VisionProcessor {
                 val r = (c shr 16) and 0xFF
                 val g = (c shr 8) and 0xFF
                 val b = c and 0xFF
-                if (r > 185 && g < 110 && b < 120 && (r - max(g, b)) > 75) {
+                if (r > 180 && g < 115 && b < 125 && (r - max(g, b)) > 70) {
                     heartRedSamples++
                 }
             }
         }
-        return totalSamples > 0 && heartRedSamples > (totalSamples * 0.10f)
+        return totalSamples > 0 && heartRedSamples > (totalSamples * 0.08f)
     }
 
     fun autoDetectBoardBoxFromBitmap(bitmap: Bitmap): NormalizedBox {
         val fullW = bitmap.width
         val fullH = bitmap.height
-        val fullPixels = IntArray(fullW * fullH)
+        val fullPixels = borrowPixelBuffer(fullW * fullH)
         bitmap.getPixels(fullPixels, 0, fullW, 0, 0, fullW, fullH)
         return autoDetectBoardBox(fullPixels, fullW, fullH)
     }
@@ -194,8 +440,12 @@ class VisionProcessor {
 
         val yStep = 3
         val xStep = 2
-        val rowHits = ArrayList<Triple<Int, Int, Int>>() // (y, rowMinX, rowMaxX)
-        val rowCleanBg = BooleanArray((scanBottom - scanTop) / yStep + 2)
+        val rowCountCap = (scanBottom - scanTop) / yStep + 2
+        val hitY = IntArray(rowCountCap)
+        val hitMinX = IntArray(rowCountCap)
+        val hitMaxX = IntArray(rowCountCap)
+        var hitCount = 0
+        val rowCleanBg = BooleanArray(rowCountCap)
         val thickCheckOffset = max(8, (fullH * 0.005f).roundToInt())
 
         fun isInkAt(x: Int, y: Int): Boolean {
@@ -253,8 +503,6 @@ class VisionProcessor {
                     if (currentInkRun in 1..12) {
                         thinStrokeRuns++
                     } else if (currentInkRun > 12) {
-                        // A horizontal arrow shaft is wide horizontally but only ~4-8px tall,
-                        // whereas a solid UI button/banner is tall vertically as well.
                         val midRunX = x - (currentInkRun * xStep) / 2
                         val isVerticallyThick = isInkAt(midRunX, y - thickCheckOffset) &&
                             isInkAt(midRunX, y + thickCheckOffset)
@@ -300,12 +548,15 @@ class VisionProcessor {
                 saturatedNonRed < (sampledCols * 0.04f) &&
                 (thinStrokeRuns >= 1 || dotCount >= 4)
 
-            if (isBoardRow && rowMaxX > rowMinX) {
-                rowHits.add(Triple(y, rowMinX, rowMaxX))
+            if (isBoardRow && rowMaxX > rowMinX && hitCount < rowCountCap) {
+                hitY[hitCount] = y
+                hitMinX[hitCount] = rowMinX
+                hitMaxX[hitCount] = rowMaxX
+                hitCount++
             }
         }
 
-        if (rowHits.isEmpty()) {
+        if (hitCount == 0) {
             return NormalizedBox(0.02f, 0.16f, 0.98f, 0.83f)
         }
 
@@ -328,11 +579,11 @@ class VisionProcessor {
         var bestSpan = 0
 
         var curStartIdx = 0
-        for (i in 1 until rowHits.size) {
-            if (isCleanGapBetween(rowHits[i - 1].first, rowHits[i].first) ||
-                rowHits[i].first - rowHits[i - 1].first > fullH * 0.09f
+        for (i in 1 until hitCount) {
+            if (isCleanGapBetween(hitY[i - 1], hitY[i]) ||
+                hitY[i] - hitY[i - 1] > fullH * 0.09f
             ) {
-                val span = rowHits[i - 1].first - rowHits[curStartIdx].first
+                val span = hitY[i - 1] - hitY[curStartIdx]
                 if (span > bestSpan) {
                     bestSpan = span
                     bestStartIdx = curStartIdx
@@ -341,20 +592,19 @@ class VisionProcessor {
                 curStartIdx = i
             }
         }
-        val lastSpan = rowHits.last().first - rowHits[curStartIdx].first
+        val lastSpan = hitY[hitCount - 1] - hitY[curStartIdx]
         if (lastSpan > bestSpan) {
-            bestSpan = lastSpan
             bestStartIdx = curStartIdx
-            bestEndIdx = rowHits.size - 1
+            bestEndIdx = hitCount - 1
         }
 
-        val minBoardY = rowHits[bestStartIdx].first
-        val maxBoardY = rowHits[bestEndIdx].first
+        val minBoardY = hitY[bestStartIdx]
+        val maxBoardY = hitY[bestEndIdx]
         var minBoardX = fullW
         var maxBoardX = 0
         for (i in bestStartIdx..bestEndIdx) {
-            if (rowHits[i].second < minBoardX) minBoardX = rowHits[i].second
-            if (rowHits[i].third > maxBoardX) maxBoardX = rowHits[i].third
+            if (hitMinX[i] < minBoardX) minBoardX = hitMinX[i]
+            if (hitMaxX[i] > maxBoardX) maxBoardX = hitMaxX[i]
         }
 
         if (maxBoardY - minBoardY < fullH * 0.12f || maxBoardX <= minBoardX) {
@@ -378,7 +628,11 @@ class VisionProcessor {
         config: SolverConfig,
         excludedOverlayRect: BoardRect? = null
     ): VisionAnalysisResult {
-        val popupReason = detectModalPopupOrOverlay(fullPixels, fullW, fullH, excludedOverlayRect)
+        val popupReason = (if (hasHealthBarZeroHeartsModalInPixels(fullPixels, fullW, fullH, excludedOverlayRect)) {
+            "Out of Lives — paused safely"
+        } else null)
+            ?: detectModalPopupOrOverlay(fullPixels, fullW, fullH, excludedOverlayRect)
+            ?: detectNonBoardOrMenuScreen(fullPixels, fullW, fullH, excludedOverlayRect)
         if (popupReason != null) {
             return VisionAnalysisResult(
                 arrows = emptyList(),
@@ -428,16 +682,63 @@ class VisionProcessor {
     }
 
     /**
+     * Rejects colorful Game Menu / Shop / Fullscreen Ad screens that have dense non-red saturated UI
+     * graphics inside the central puzzle zone (whereas puzzle boards only contain neutral lines, dots, & red arrows).
+     */
+    fun detectNonBoardOrMenuScreen(
+        fullPixels: IntArray,
+        fullW: Int,
+        fullH: Int,
+        excludedOverlayRect: BoardRect? = null
+    ): String? {
+        if (fullW < 60 || fullH < 100) return null
+        val yStart = (fullH * 0.22f).roundToInt()
+        val yEnd = (fullH * 0.76f).roundToInt()
+        val xStart = (fullW * 0.12f).roundToInt()
+        val xEnd = (fullW * 0.88f).roundToInt()
+
+        var samples = 0
+        var saturatedNonRed = 0
+        for (y in yStart until yEnd step 10) {
+            val rowOff = y * fullW
+            if (rowOff < 0 || rowOff + fullW > fullPixels.size) continue
+            for (x in xStart until xEnd step 10) {
+                if (excludedOverlayRect != null &&
+                    x in (excludedOverlayRect.left - 6)..(excludedOverlayRect.right + 6) &&
+                    y in (excludedOverlayRect.top - 6)..(excludedOverlayRect.bottom + 6)
+                ) {
+                    continue
+                }
+                samples++
+                val c = fullPixels[rowOff + x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                val maxC = max(r, max(g, b))
+                val minC = min(r, min(g, b))
+                val isRed = r > 135 && max(g, b) < 155 && (r - max(g, b)) > 40
+                if (!isRed && (maxC - minC) > 65 && maxC > 125) {
+                    saturatedNonRed++
+                }
+            }
+        }
+        if (samples > 40 && saturatedNonRed > samples * 0.10f) {
+            return "Menu / non-board screen detected — paused safely"
+        }
+        return null
+    }
+
+    /**
      * Detects modal dialogs ("Out of Lives!", "Level Complete!", Ad prompts, system popups)
-     * using screen-dimming, modal card contrast, and wide action button bands while optionally
-     * skipping our own small floating overlay pill bounds.
+     * across Light Mode, Dark Mode, dense edge-to-edge boards, and wide action CTA buttons.
      */
     fun detectModalPopupOrOverlay(
         fullPixels: IntArray,
         fullW: Int,
         fullH: Int,
         excludedOverlayRect: BoardRect? = null,
-        pixelYOffset: Int = 0
+        pixelYOffset: Int = 0,
+        bufferLength: Int = fullPixels.size
     ): String? {
         if (fullW < 40 || fullH < 80) return null
 
@@ -448,64 +749,95 @@ class VisionProcessor {
 
         fun rowOffsetForScreenY(y: Int): Int = (y - pixelYOffset) * fullW
 
-        val yStart = (fullH * 0.30f).roundToInt()
-        val yEnd = (fullH * 0.70f).roundToInt()
+        val yStart = (fullH * 0.28f).roundToInt()
+        val yEnd = (fullH * 0.72f).roundToInt()
         var marginSamples = 0
-        var dimmedGraySamples = 0
+        var nonInkMarginSamples = 0
+        var dimmedGrayNonInk = 0
         var veryDarkMarginSamples = 0
-        var pureBrightSamples = 0
+        var pureBrightNonInk = 0
 
         for (y in yStart until yEnd step 6) {
             val rowOff = rowOffsetForScreenY(y)
-            if (rowOff < 0 || rowOff + fullW > fullPixels.size) continue
-            for (x in (fullW * 0.01f).roundToInt()..(fullW * 0.035f).roundToInt() step 3) {
+            if (rowOff < 0 || rowOff + fullW > bufferLength) continue
+            for (x in (fullW * 0.008f).roundToInt()..(fullW * 0.042f).roundToInt() step 3) {
                 if (isExcluded(x, y)) continue
                 val c = fullPixels[rowOff + x]
                 val lum = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
                 marginSamples++
-                if (lum in 45..215) dimmedGraySamples++
-                if (lum < 35) veryDarkMarginSamples++
-                if (lum >= 235) pureBrightSamples++
-            }
-            for (x in (fullW * 0.965f).roundToInt()..(fullW * 0.99f).roundToInt() step 3) {
-                if (isExcluded(x, y)) continue
-                val c = fullPixels[rowOff + x]
-                val lum = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
-                marginSamples++
-                if (lum in 45..215) dimmedGraySamples++
-                if (lum < 35) veryDarkMarginSamples++
-                if (lum >= 235) pureBrightSamples++
-            }
-        }
-
-        // Light modal dialog over dimmed game board (e.g., "Out of Lives!", "Level Complete!")
-        if (marginSamples > 16 && dimmedGraySamples > marginSamples * 0.60f && pureBrightSamples < marginSamples * 0.18f) {
-            var centerBright = 0
-            var centerSamples = 0
-            for (y in (fullH * 0.35f).roundToInt() until (fullH * 0.65f).roundToInt() step 10) {
-                val rowOff = rowOffsetForScreenY(y)
-                if (rowOff < 0 || rowOff + fullW > fullPixels.size) continue
-                for (x in (fullW * 0.25f).roundToInt() until (fullW * 0.75f).roundToInt() step 10) {
-                    if (isExcluded(x, y)) continue
-                    val c = fullPixels[rowOff + x]
-                    val lum = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
-                    centerSamples++
-                    if (lum >= 225) centerBright++
+                if (lum < 38) {
+                    veryDarkMarginSamples++
+                } else {
+                    nonInkMarginSamples++
+                    if (lum in 45..215) dimmedGrayNonInk++
+                    if (lum >= 228) pureBrightNonInk++
                 }
             }
-            if (centerSamples > 0 && centerBright > centerSamples * 0.28f) {
-                return "Popup dialog detected — paused safely"
+            for (x in (fullW * 0.958f).roundToInt()..(fullW * 0.992f).roundToInt() step 3) {
+                if (isExcluded(x, y)) continue
+                val c = fullPixels[rowOff + x]
+                val lum = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
+                marginSamples++
+                if (lum < 38) {
+                    veryDarkMarginSamples++
+                } else {
+                    nonInkMarginSamples++
+                    if (lum in 45..215) dimmedGrayNonInk++
+                    if (lum >= 228) pureBrightNonInk++
+                }
             }
         }
 
-        // Wide vivid modal action buttons (blue "Get More Lives", green "Continue", orange "Retry")
-        // Restricted to y in 35%..80% so bottom Ad tool icons (~83%..91%) never trigger false positives.
-        var vividButtonRows = 0
-        val btnScanXStart = (fullW * 0.15f).roundToInt()
-        val btnScanXEnd = (fullW * 0.85f).roundToInt()
-        for (y in (fullH * 0.35f).roundToInt() until (fullH * 0.80f).roundToInt() step 4) {
+        var centerBright = 0
+        var centerCardDark = 0
+        var centerButtonLight = 0
+        var centerSamples = 0
+        for (y in (fullH * 0.30f).roundToInt() until (fullH * 0.70f).roundToInt() step 10) {
             val rowOff = rowOffsetForScreenY(y)
-            if (rowOff < 0 || rowOff + fullW > fullPixels.size) continue
+            if (rowOff < 0 || rowOff + fullW > bufferLength) continue
+            for (x in (fullW * 0.22f).roundToInt() until (fullW * 0.78f).roundToInt() step 10) {
+                if (isExcluded(x, y)) continue
+                val c = fullPixels[rowOff + x]
+                val lum = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
+                centerSamples++
+                if (lum >= 222) centerBright++
+                if (lum in 22..78) centerCardDark++
+                if (lum >= 175) centerButtonLight++
+            }
+        }
+
+        // 1. Light modal dialog over dimmed game board ("Out of Lives!", "Level Complete!")
+        if (nonInkMarginSamples > 12 &&
+            dimmedGrayNonInk > nonInkMarginSamples * 0.58f &&
+            pureBrightNonInk < nonInkMarginSamples * 0.18f &&
+            centerSamples > 0 && centerBright > centerSamples * 0.24f
+        ) {
+            return "Popup dialog detected — paused safely"
+        }
+
+        // 2. Light modal dialog over very dark scrim (Dark Mode "Out of Lives!" / Ad prompt)
+        if (marginSamples > 16 &&
+            veryDarkMarginSamples > marginSamples * 0.62f &&
+            centerSamples > 0 && centerBright > centerSamples * 0.24f
+        ) {
+            return "Popup dialog detected — paused safely"
+        }
+
+        // 3. Dark modal dialog over dark scrim (Play Protect / Dark system or ad modal)
+        if (marginSamples > 16 &&
+            veryDarkMarginSamples > marginSamples * 0.65f &&
+            centerSamples > 0 && centerCardDark > centerSamples * 0.30f && centerButtonLight > 3
+        ) {
+            return "Popup overlay detected — paused safely"
+        }
+
+        // 4. Wide vivid modal action buttons (Get More Lives / Continue / Retry / Play / Claim)
+        var vividButtonRows = 0
+        val btnScanXStart = (fullW * 0.12f).roundToInt()
+        val btnScanXEnd = (fullW * 0.88f).roundToInt()
+        for (y in (fullH * 0.32f).roundToInt() until (fullH * 0.84f).roundToInt() step 4) {
+            val rowOff = rowOffsetForScreenY(y)
+            if (rowOff < 0 || rowOff + fullW > bufferLength) continue
             var vividRowPx = 0
             var maxRun = 0
             var curRun = 0
@@ -520,13 +852,15 @@ class VisionProcessor {
                 val r = (c shr 16) and 0xFF
                 val g = (c shr 8) and 0xFF
                 val b = c and 0xFF
-                val isVividBtnColor = (b > 180 && r < 105) ||
-                    (g > 170 && r < 100 && b < 150) ||
-                    (r > 205 && g in 90..185 && b < 75)
+                val isVividBtnColor = (b > 175 && r < 115 && (b - r) > 55) ||
+                    (g > 160 && r < 115 && b < 155 && (g - r) > 45) ||
+                    (r > 195 && g in 80..190 && b < 85) ||
+                    (r > 110 && b > 180 && g < 110) ||
+                    (r > 205 && g < 105 && b < 115)
                 if (isVividBtnColor) {
                     vividRowPx += 2
                     curRun += 2
-                    gapBudget = 4 // tolerate minor overlay text/dot occlusion inside the pill button
+                    gapBudget = 4
                     if (curRun > maxRun) maxRun = curRun
                 } else if (gapBudget > 0) {
                     gapBudget -= 2
@@ -536,34 +870,12 @@ class VisionProcessor {
                 }
                 x += 2
             }
-            if (maxRun > fullW * 0.28f && vividRowPx > fullW * 0.24f) {
+            if (maxRun > fullW * 0.26f && vividRowPx > fullW * 0.22f) {
                 vividButtonRows++
             }
         }
         if (vividButtonRows >= 4) {
             return "Popup button detected — paused safely"
-        }
-
-        // Dark modal dialog (e.g. Play Protect / dark ad modal with dark margins and elevated dark/pastel card)
-        if (marginSamples > 16 && veryDarkMarginSamples > marginSamples * 0.70f) {
-            var centerCardDark = 0
-            var centerButtonLight = 0
-            var centerSamples = 0
-            for (y in (fullH * 0.28f).roundToInt() until (fullH * 0.72f).roundToInt() step 10) {
-                val rowOff = rowOffsetForScreenY(y)
-                if (rowOff < 0 || rowOff + fullW > fullPixels.size) continue
-                for (x in (fullW * 0.20f).roundToInt() until (fullW * 0.80f).roundToInt() step 10) {
-                    if (isExcluded(x, y)) continue
-                    val c = fullPixels[rowOff + x]
-                    val lum = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
-                    centerSamples++
-                    if (lum in 22..75) centerCardDark++
-                    if (lum >= 175) centerButtonLight++
-                }
-            }
-            if (centerSamples > 0 && centerCardDark > centerSamples * 0.35f && centerButtonLight > 3) {
-                return "Popup overlay detected — paused safely"
-            }
         }
 
         return null
@@ -582,21 +894,24 @@ class VisionProcessor {
         val roiBottom = roiTop + roiH
         val totalPixels = roiW * roiH
 
-        val luminances = IntArray(totalPixels)
-        val isRedStroke = BooleanArray(totalPixels)
+        // Compact 1-byte-per-pixel luminance + 1-byte-per-pixel packed binary/red bitmask
+        val lumBytes = ByteArray(totalPixels)
+        val maskFlags = ByteArray(totalPixels) // bit 0 = ink, bit 1 = redStroke
         val histogram = IntArray(256)
         var redPixelCount = 0
+
         for (i in 0 until totalPixels) {
             val c = pixels[i]
             val r = (c shr 16) and 0xFF
             val g = (c shr 8) and 0xFF
             val b = c and 0xFF
             val lum = (r * 77 + g * 150 + b * 29) shr 8
-            luminances[i] = lum
-            val redHit = (r > 135 && max(g, b) < 155 && (r - max(g, b)) > 40)
-            isRedStroke[i] = redHit
-            if (redHit) redPixelCount++
+            lumBytes[i] = lum.toByte()
             histogram[lum]++
+            if (r > 135 && max(g, b) < 155 && (r - max(g, b)) > 40) {
+                maskFlags[i] = 2
+                redPixelCount++
+            }
         }
 
         val bgIsLight = isLightBackground(histogram)
@@ -606,24 +921,30 @@ class VisionProcessor {
             computeAdaptiveThreshold(histogram, totalPixels, bgIsLight)
         }
 
-        val binary = BooleanArray(totalPixels)
         if (bgIsLight) {
             for (i in 0 until totalPixels) {
-                binary[i] = luminances[i] < threshold || isRedStroke[i]
+                val lum = lumBytes[i].toInt() and 0xFF
+                val flags = maskFlags[i].toInt()
+                if (lum < threshold || (flags and 2) != 0) {
+                    maskFlags[i] = (flags or 1).toByte()
+                }
             }
         } else {
             for (i in 0 until totalPixels) {
-                binary[i] = luminances[i] > threshold
+                val lum = lumBytes[i].toInt() and 0xFF
+                if (lum > threshold) {
+                    maskFlags[i] = ((maskFlags[i].toInt()) or 1).toByte()
+                }
             }
         }
 
-        val distMap = computeDistanceMap(binary, roiW, roiH)
-        val strokeWidth = estimateStrokeWidthFromDistance(distMap, binary, roiW, roiH)
+        val distMap = computeDistanceMap(maskFlags, roiW, roiH)
+        val strokeWidth = estimateStrokeWidth(maskFlags, roiW, roiH)
         val minComponentPixels = max(18, strokeWidth * strokeWidth * 2)
 
         val componentGrid = IntArray(totalPixels)
-        val rawComponents = extractConnectedComponents(
-            binary = binary,
+        val csr = extractConnectedComponentsCsr(
+            maskFlags = maskFlags,
             w = roiW,
             h = roiH,
             componentGrid = componentGrid,
@@ -634,22 +955,23 @@ class VisionProcessor {
         var bMinY = roiH
         var bMaxX = 0
         var bMaxY = 0
-        val validComponents = rawComponents.filter { comp ->
-            val cw = comp.maxX - comp.minX + 1
-            val ch = comp.maxY - comp.minY + 1
-            !(cw > roiW * 0.96f && ch > roiH * 0.96f)
+        val componentPixelCounts = HashMap<Int, Int>(csr.componentCount * 2)
+        val validIds = ArrayList<Int>(csr.componentCount)
+
+        for (cid in 1..csr.componentCount) {
+            val cw = csr.maxX[cid] - csr.minX[cid] + 1
+            val ch = csr.maxY[cid] - csr.minY[cid] + 1
+            if (cw > roiW * 0.96f && ch > roiH * 0.96f) continue
+            val pxCount = csr.offsets[cid + 1] - csr.offsets[cid]
+            componentPixelCounts[cid] = pxCount
+            validIds.add(cid)
+            if (csr.minX[cid] < bMinX) bMinX = csr.minX[cid]
+            if (csr.minY[cid] < bMinY) bMinY = csr.minY[cid]
+            if (csr.maxX[cid] > bMaxX) bMaxX = csr.maxX[cid]
+            if (csr.maxY[cid] > bMaxY) bMaxY = csr.maxY[cid]
         }
 
-        val componentPixelCounts = HashMap<Int, Int>(validComponents.size * 2)
-        for (comp in validComponents) {
-            componentPixelCounts[comp.id] = comp.pixelIndices.size
-            if (comp.minX < bMinX) bMinX = comp.minX
-            if (comp.minY < bMinY) bMinY = comp.minY
-            if (comp.maxX > bMaxX) bMaxX = comp.maxX
-            if (comp.maxY > bMaxY) bMaxY = comp.maxY
-        }
-
-        val boardBounds = if (validComponents.isEmpty()) {
+        val boardBounds = if (validIds.isEmpty()) {
             BoardRect(roiLeft, roiTop, roiRight, roiBottom)
         } else {
             BoardRect(
@@ -660,14 +982,21 @@ class VisionProcessor {
             )
         }
 
-        val detectedArrows = ArrayList<DetectedArrow>(validComponents.size)
+        val detectedArrows = ArrayList<DetectedArrow>(validIds.size)
         var arrowId = 1
-        for (comp in validComponents) {
+        for (cid in validIds) {
             val detected = detectArrowForComponent(
-                comp = comp,
+                compId = cid,
+                minX = csr.minX[cid],
+                minY = csr.minY[cid],
+                maxX = csr.maxX[cid],
+                maxY = csr.maxY[cid],
+                compPixels = csr.pixels,
+                startOffset = csr.offsets[cid],
+                endOffset = csr.offsets[cid + 1],
                 componentGrid = componentGrid,
                 distMap = distMap,
-                isRedStroke = isRedStroke,
+                maskFlags = maskFlags,
                 roiW = roiW,
                 roiH = roiH,
                 roiLeft = roiLeft,
@@ -689,7 +1018,7 @@ class VisionProcessor {
             roiTop = roiTop,
             roiWidth = roiW,
             roiHeight = roiH,
-            totalComponents = validComponents.size,
+            totalComponents = validIds.size,
             estimatedStrokeWidth = strokeWidth,
             boardBounds = boardBounds,
             visionTimeMs = elapsedMs,
@@ -743,20 +1072,15 @@ class VisionProcessor {
         }
     }
 
-    /**
-     * Exact 2-pass Manhattan distance transform on foreground binary mask.
-     * Gives distance (in px) from each foreground pixel to the nearest background pixel.
-     */
-    private fun computeDistanceMap(binary: BooleanArray, w: Int, h: Int): IntArray {
+    private fun computeDistanceMap(maskFlags: ByteArray, w: Int, h: Int): IntArray {
         val size = w * h
         val dist = IntArray(size)
         val inf = w + h + 1
 
         for (i in 0 until size) {
-            dist[i] = if (binary[i]) inf else 0
+            dist[i] = if ((maskFlags[i].toInt() and 1) != 0) inf else 0
         }
 
-        // Forward pass
         for (y in 0 until h) {
             val rowOff = y * w
             for (x in 0 until w) {
@@ -769,7 +1093,6 @@ class VisionProcessor {
             }
         }
 
-        // Backward pass
         for (y in h - 1 downTo 0) {
             val rowOff = y * w
             for (x in w - 1 downTo 0) {
@@ -785,20 +1108,14 @@ class VisionProcessor {
         return dist
     }
 
-    private fun estimateStrokeWidthFromDistance(
-        distMap: IntArray,
-        binary: BooleanArray,
-        w: Int,
-        h: Int
-    ): Int {
-        // Sample shaft run-lengths AND distance ridge peaks for rock-solid stroke width
+    private fun estimateStrokeWidth(maskFlags: ByteArray, w: Int, h: Int): Int {
         val runCounts = IntArray(25)
         val stepY = max(1, h / 64)
         for (y in 0 until h step stepY) {
             var run = 0
             val rowOffset = y * w
             for (x in 0 until w) {
-                if (binary[rowOffset + x]) {
+                if ((maskFlags[rowOffset + x].toInt() and 1) != 0) {
                     run++
                 } else {
                     if (run in 2..20) runCounts[run]++
@@ -812,7 +1129,7 @@ class VisionProcessor {
         for (x in 0 until w step stepX) {
             var run = 0
             for (y in 0 until h) {
-                if (binary[y * w + x]) {
+                if ((maskFlags[y * w + x].toInt() and 1) != 0) {
                     run++
                 } else {
                     if (run in 2..20) runCounts[run]++
@@ -833,103 +1150,231 @@ class VisionProcessor {
         return bestRunLen.coerceIn(2, 16)
     }
 
-    private class RawComponent(
-        val id: Int,
-        val minX: Int,
-        val minY: Int,
-        val maxX: Int,
-        val maxY: Int,
-        val pixelIndices: IntArray
+    private class CsrComponents(
+        val componentCount: Int,
+        val offsets: IntArray,
+        val pixels: IntArray,
+        val minX: IntArray,
+        val minY: IntArray,
+        val maxX: IntArray,
+        val maxY: IntArray
     )
 
-    private fun extractConnectedComponents(
-        binary: BooleanArray,
+    /**
+     * 8-connected Scanline Run-Length Disjoint-Set Union-Find + Compressed Sparse Row (CSR) packer.
+     * Eliminates per-pixel BFS queue allocations and per-component array copies.
+     */
+    private fun extractConnectedComponentsCsr(
+        maskFlags: ByteArray,
         w: Int,
         h: Int,
         componentGrid: IntArray,
         minPixels: Int
-    ): List<RawComponent> {
-        val visited = BooleanArray(binary.size)
-        val result = ArrayList<RawComponent>(256)
-        var queue = IntArray(8192)
-        var nextId = 1
+    ): CsrComponents {
+        var cap = max(512, (w * h) / 64)
+        var runY = IntArray(cap)
+        var runX0 = IntArray(cap)
+        var runX1 = IntArray(cap)
+        var parent = IntArray(cap)
+        var compPxCount = IntArray(cap)
+        var cMinX = IntArray(cap)
+        var cMinY = IntArray(cap)
+        var cMaxX = IntArray(cap)
+        var cMaxY = IntArray(cap)
+        var numRuns = 0
 
-        val dxs = intArrayOf(-1, 0, 1, -1, 1, -1, 0, 1)
-        val dys = intArrayOf(-1, -1, -1, 0, 0, 1, 1, 1)
+        fun ensureRunCap() {
+            if (numRuns < cap) return
+            val nextCap = cap * 2
+            runY = runY.copyOf(nextCap)
+            runX0 = runX0.copyOf(nextCap)
+            runX1 = runX1.copyOf(nextCap)
+            parent = parent.copyOf(nextCap)
+            compPxCount = compPxCount.copyOf(nextCap)
+            cMinX = cMinX.copyOf(nextCap)
+            cMinY = cMinY.copyOf(nextCap)
+            cMaxX = cMaxX.copyOf(nextCap)
+            cMaxY = cMaxY.copyOf(nextCap)
+            cap = nextCap
+        }
+
+        fun find(node: Int): Int {
+            var r = node
+            while (parent[r] != r) {
+                parent[r] = parent[parent[r]]
+                r = parent[r]
+            }
+            return r
+        }
+
+        fun union(a: Int, b: Int) {
+            var ra = find(a)
+            var rb = find(b)
+            if (ra == rb) return
+            if (compPxCount[ra] < compPxCount[rb]) {
+                val tmp = ra
+                ra = rb
+                rb = tmp
+            }
+            parent[rb] = ra
+            compPxCount[ra] += compPxCount[rb]
+            if (cMinX[rb] < cMinX[ra]) cMinX[ra] = cMinX[rb]
+            if (cMinY[rb] < cMinY[ra]) cMinY[ra] = cMinY[rb]
+            if (cMaxX[rb] > cMaxX[ra]) cMaxX[ra] = cMaxX[rb]
+            if (cMaxY[rb] > cMaxY[ra]) cMaxY[ra] = cMaxY[rb]
+        }
+
+        var prevStart = 0
+        var prevEnd = 0
 
         for (y in 0 until h) {
             val rowOffset = y * w
-            for (x in 0 until w) {
-                val startIdx = rowOffset + x
-                if (!binary[startIdx] || visited[startIdx]) continue
-
-                var head = 0
-                var tail = 0
-                queue[tail++] = startIdx
-                visited[startIdx] = true
-
-                var minX = x
-                var maxX = x
-                var minY = y
-                var maxY = y
-
-                while (head < tail) {
-                    val idx = queue[head++]
-                    val cy = idx / w
-                    val cx = idx - cy * w
-
-                    if (cx < minX) minX = cx
-                    if (cx > maxX) maxX = cx
-                    if (cy < minY) minY = cy
-                    if (cy > maxY) maxY = cy
-
-                    for (k in 0 until 8) {
-                        val nx = cx + dxs[k]
-                        val ny = cy + dys[k]
-                        if (nx in 0 until w && ny in 0 until h) {
-                            val nIdx = ny * w + nx
-                            if (binary[nIdx] && !visited[nIdx]) {
-                                visited[nIdx] = true
-                                if (tail >= queue.size) {
-                                    queue = queue.copyOf(queue.size * 2)
-                                }
-                                queue[tail++] = nIdx
-                            }
-                        }
+            val currStart = numRuns
+            var x = 0
+            while (x < w) {
+                if ((maskFlags[rowOffset + x].toInt() and 1) != 0) {
+                    val x0 = x
+                    while (x + 1 < w && (maskFlags[rowOffset + x + 1].toInt() and 1) != 0) {
+                        x++
                     }
+                    val x1 = x
+                    ensureRunCap()
+                    val r = numRuns++
+                    runY[r] = y
+                    runX0[r] = x0
+                    runX1[r] = x1
+                    parent[r] = r
+                    compPxCount[r] = x1 - x0 + 1
+                    cMinX[r] = x0
+                    cMaxX[r] = x1
+                    cMinY[r] = y
+                    cMaxY[r] = y
                 }
+                x++
+            }
+            val currEnd = numRuns
 
-                if (tail >= minPixels) {
-                    val compId = nextId++
-                    for (i in 0 until tail) {
-                        componentGrid[queue[i]] = compId
+            // Two-pointer 8-connected overlap sweep against previous row's runs
+            var p = prevStart
+            var q = currStart
+            while (p < prevEnd && q < currEnd) {
+                val px1 = runX1[p]
+                val qx0 = runX0[q]
+                if (px1 + 1 < qx0) {
+                    p++
+                } else {
+                    val qx1 = runX1[q]
+                    val px0 = runX0[p]
+                    if (qx1 + 1 < px0) {
+                        q++
+                    } else {
+                        union(p, q)
+                        if (px1 < qx1) p++ else q++
                     }
-                    result.add(
-                        RawComponent(
-                            id = compId,
-                            minX = minX,
-                            minY = minY,
-                            maxX = maxX,
-                            maxY = maxY,
-                            pixelIndices = queue.copyOf(tail)
-                        )
-                    )
                 }
             }
+
+            prevStart = currStart
+            prevEnd = currEnd
         }
-        return result
+
+        if (numRuns == 0) {
+            return CsrComponents(
+                componentCount = 0,
+                offsets = IntArray(1),
+                pixels = IntArray(0),
+                minX = IntArray(1),
+                minY = IntArray(1),
+                maxX = IntArray(1),
+                maxY = IntArray(1)
+            )
+        }
+
+        val rootToCompId = IntArray(numRuns)
+        var validCount = 0
+        var totalValidPixels = 0
+        for (r in 0 until numRuns) {
+            if (parent[r] == r && compPxCount[r] >= minPixels) {
+                validCount++
+                rootToCompId[r] = validCount
+                totalValidPixels += compPxCount[r]
+            }
+        }
+
+        if (validCount == 0) {
+            return CsrComponents(
+                componentCount = 0,
+                offsets = IntArray(1),
+                pixels = IntArray(0),
+                minX = IntArray(1),
+                minY = IntArray(1),
+                maxX = IntArray(1),
+                maxY = IntArray(1)
+            )
+        }
+
+        val offsets = IntArray(validCount + 2)
+        val outMinX = IntArray(validCount + 1)
+        val outMinY = IntArray(validCount + 1)
+        val outMaxX = IntArray(validCount + 1)
+        val outMaxY = IntArray(validCount + 1)
+
+        for (r in 0 until numRuns) {
+            val cid = rootToCompId[r]
+            if (cid > 0) {
+                offsets[cid + 1] = compPxCount[r]
+                outMinX[cid] = cMinX[r]
+                outMinY[cid] = cMinY[r]
+                outMaxX[cid] = cMaxX[r]
+                outMaxY[cid] = cMaxY[r]
+            }
+        }
+        for (cid in 1..validCount) {
+            offsets[cid + 1] += offsets[cid]
+        }
+
+        val writeCursor = offsets.copyOf()
+        val csrPixels = IntArray(totalValidPixels)
+
+        for (r in 0 until numRuns) {
+            val cid = rootToCompId[find(r)]
+            if (cid <= 0) continue
+            val rowOff = runY[r] * w
+            var cursor = writeCursor[cid]
+            for (x in runX0[r]..runX1[r]) {
+                val pIdx = rowOff + x
+                componentGrid[pIdx] = cid
+                csrPixels[cursor++] = pIdx
+            }
+            writeCursor[cid] = cursor
+        }
+
+        return CsrComponents(
+            componentCount = validCount,
+            offsets = offsets,
+            pixels = csrPixels,
+            minX = outMinX,
+            minY = outMinY,
+            maxX = outMaxX,
+            maxY = outMaxY
+        )
     }
 
     /**
-     * Strict geometric chevron arrowhead detector over the component's foreground pixels:
-     * enforces Clear Ahead, Pointed Tip (never flat bar/corner), Continuous Center Shaft,
-     * Symmetric Flaring Chevron Wings, and Behind-Wing Clearance (handles tight U-turns cleanly).
+     * Strict geometric chevron arrowhead detector over the component's CSR foreground pixels.
      */
     private fun detectArrowForComponent(
-        comp: RawComponent,
+        compId: Int,
+        minX: Int,
+        minY: Int,
+        maxX: Int,
+        maxY: Int,
+        compPixels: IntArray,
+        startOffset: Int,
+        endOffset: Int,
         componentGrid: IntArray,
         distMap: IntArray,
-        isRedStroke: BooleanArray,
+        maskFlags: ByteArray,
         roiW: Int,
         roiH: Int,
         roiLeft: Int,
@@ -937,11 +1382,9 @@ class VisionProcessor {
         strokeWidth: Int,
         arrowId: Int
     ): DetectedArrow? {
-        val pixels = comp.pixelIndices
-        val count = pixels.size
-        if (count == 0) return null
+        val count = endOffset - startOffset
+        if (count <= 0) return null
 
-        val compId = comp.id
         fun hasInk(x: Int, y: Int): Boolean {
             return x in 0 until roiW && y in 0 until roiH && componentGrid[y * roiW + x] == compId
         }
@@ -965,12 +1408,12 @@ class VisionProcessor {
 
         var bestScore = Float.NEGATIVE_INFINITY
         var bestDir = Direction.UP
-        var bestHeadX = (comp.minX + comp.maxX) / 2
-        var bestHeadY = (comp.minY + comp.maxY) / 2
+        var bestHeadX = (minX + maxX) / 2
+        var bestHeadY = (minY + maxY) / 2
 
         val dirs = Direction.entries
-        for (i in 0 until count) {
-            val pIdx = pixels[i]
+        for (i in startOffset until endOffset) {
+            val pIdx = compPixels[i]
             val y = pIdx / roiW
             val x = pIdx - y * roiW
 
@@ -1084,13 +1527,13 @@ class VisionProcessor {
             }
         }
 
-        // Relaxed fallback pass for tight-turning or short 1-cell arrowheads (still enforces pointed tip & symmetric wings)
+        // Relaxed fallback pass for tight-turning or short 1-cell arrowheads
         if (bestScore == Float.NEGATIVE_INFINITY) {
             val relaxedOuterHalfW = max(3, (t * 1.35f).roundToInt())
             val bendDist = max(2, (t * 2.2f).roundToInt())
             val shortShaftDist = max(4, (t * 2.2f).roundToInt())
-            for (i in 0 until count) {
-                val pIdx = pixels[i]
+            for (i in startOffset until endOffset) {
+                val pIdx = compPixels[i]
                 val y = pIdx / roiW
                 val x = pIdx - y * roiW
 
@@ -1105,7 +1548,6 @@ class VisionProcessor {
                     if (hasInk(x + px * shoulderOffset, y + py * shoulderOffset)) continue
                     if (hasInk(x - px * shoulderOffset, y - py * shoulderOffset)) continue
 
-                    // Local flat-bar rejection at tip level (within ~1.6*t, safely inside grid cell spacing)
                     var localFlatBar = false
                     for (lat in shoulderOffset..max(shoulderOffset + 1, (t * 1.65f).roundToInt())) {
                         if (hasInk(x + px * lat, y + py * lat) || hasInk(x - px * lat, y - py * lat)) {
@@ -1206,12 +1648,14 @@ class VisionProcessor {
             componentGrid = componentGrid,
             distMap = distMap,
             compId = compId,
-            pixels = pixels
+            compPixels = compPixels,
+            startOffset = startOffset,
+            endOffset = endOffset
         )
 
         var compRedPixels = 0
-        for (idx in pixels) {
-            if (isRedStroke[idx]) compRedPixels++
+        for (i in startOffset until endOffset) {
+            if ((maskFlags[compPixels[i]].toInt() and 2) != 0) compRedPixels++
         }
         val arrowIsRed = compRedPixels >= max(6, (count * 0.25f).roundToInt())
 
@@ -1224,10 +1668,10 @@ class VisionProcessor {
             tapX = roiLeft + roiTapX,
             tapY = roiTop + roiTapY,
             boundingBox = BoardRect(
-                roiLeft + comp.minX,
-                roiTop + comp.minY,
-                roiLeft + comp.maxX + 1,
-                roiTop + comp.maxY + 1
+                roiLeft + minX,
+                roiTop + minY,
+                roiLeft + maxX + 1,
+                roiTop + maxY + 1
             ),
             pixelCount = count,
             componentId = compId,
@@ -1246,7 +1690,9 @@ class VisionProcessor {
         componentGrid: IntArray,
         distMap: IntArray,
         compId: Int,
-        pixels: IntArray
+        compPixels: IntArray,
+        startOffset: Int,
+        endOffset: Int
     ): Pair<Int, Int> {
         val px = -dir.dy
         val py = dir.dx
@@ -1297,10 +1743,10 @@ class VisionProcessor {
 
         if (bestX >= 0) return bestX to bestY
 
-        // Fallback to component pixel with highest distance-to-background (dead-center on stroke)
         var maxDm = -1
-        var fallbackIdx = pixels[pixels.size / 2]
-        for (idx in pixels) {
+        var fallbackIdx = compPixels[startOffset + (endOffset - startOffset) / 2]
+        for (i in startOffset until endOffset) {
+            val idx = compPixels[i]
             if (distMap[idx] > maxDm) {
                 maxDm = distMap[idx]
                 fallbackIdx = idx

@@ -73,7 +73,8 @@ data class SolverConfig(
     val reverifyEveryN: Int = 0, // 0 = seamless all-at-once pass
     val showDebugOverlay: Boolean = false,
     val autoContinueNextBatch: Boolean = true,
-    val autoPlayNextLevel: Boolean = true
+    val autoPlayNextLevel: Boolean = true,
+    val nextLevelWaitSec: Int = 5
 )
 
 sealed class SolverState {
@@ -98,7 +99,8 @@ sealed class SolverState {
     ) : SolverState()
     data class WaitingForNextLevel(
         val lastSolvedCount: Int,
-        val levelsCleared: Int = 1
+        val levelsCleared: Int = 1,
+        val countdownSec: Int = 0
     ) : SolverState()
     data class Completed(
         val solvedCount: Int,

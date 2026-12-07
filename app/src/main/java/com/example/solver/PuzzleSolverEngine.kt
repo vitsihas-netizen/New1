@@ -1,14 +1,76 @@
 package com.example.solver
 
-import com.example.model.DetectedArrow
 import com.example.model.SolvePlan
 import com.example.model.SolverStep
 import com.example.vision.VisionAnalysisResult
-import java.util.PriorityQueue
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 class PuzzleSolverEngine {
+
+    /**
+     * Primitive zero-boxing binary min-heap ordered by (layer, exitDistance, index).
+     */
+    private class PrimitiveReadyMinHeap(
+        capacity: Int,
+        private val layerOf: IntArray,
+        private val exitDistance: IntArray
+    ) {
+        private val heap = IntArray(max(4, capacity))
+        var size: Int = 0
+            private set
+
+        fun isNotEmpty(): Boolean = size > 0
+
+        fun push(node: Int) {
+            var idx = size++
+            heap[idx] = node
+            while (idx > 0) {
+                val parent = (idx - 1) ushr 1
+                val pNode = heap[parent]
+                if (isLess(node, pNode)) {
+                    heap[idx] = pNode
+                    idx = parent
+                } else {
+                    break
+                }
+            }
+            heap[idx] = node
+        }
+
+        fun poll(): Int {
+            val top = heap[0]
+            val last = heap[--size]
+            if (size > 0) {
+                var idx = 0
+                val half = size ushr 1
+                while (idx < half) {
+                    var child = (idx shl 1) + 1
+                    var cNode = heap[child]
+                    val right = child + 1
+                    if (right < size && isLess(heap[right], cNode)) {
+                        child = right
+                        cNode = heap[right]
+                    }
+                    if (!isLess(cNode, last)) break
+                    heap[idx] = cNode
+                    idx = child
+                }
+                heap[idx] = last
+            }
+            return top
+        }
+
+        private fun isLess(a: Int, b: Int): Boolean {
+            val la = layerOf[a]
+            val lb = layerOf[b]
+            if (la != lb) return la < lb
+            val da = exitDistance[a]
+            val db = exitDistance[b]
+            if (da != db) return da < db
+            return a < b
+        }
+    }
 
     fun buildSolvePlan(analysis: VisionAnalysisResult): SolvePlan {
         val startNs = System.nanoTime()
@@ -31,14 +93,25 @@ class PuzzleSolverEngine {
             )
         }
 
-        val compToIndex = HashMap<Int, Int>(arrows.size * 2)
-        arrows.forEachIndexed { idx, arrow ->
-            compToIndex[arrow.componentId] = idx
+        val n = arrows.size
+        // Direct O(1) lookup table when component IDs are dense, avoiding HashMap boxing
+        var maxCompId = 0
+        for (i in 0 until n) {
+            if (arrows[i].componentId > maxCompId) maxCompId = arrows[i].componentId
+        }
+        val compToIndex = IntArray(maxCompId + 1) { -1 }
+        for (i in 0 until n) {
+            val cid = arrows[i].componentId
+            if (cid in 0..maxCompId) compToIndex[cid] = i
         }
 
-        val n = arrows.size
-        val blockers = Array<MutableSet<Int>>(n) { HashSet() }
-        val dependents = Array<MutableList<Int>>(n) { ArrayList() }
+        // Flat primitive adjacency structures with timestamp deduplication (zero HashSet allocations)
+        val blockers = Array(n) { IntArray(4) }
+        val blockerCount = IntArray(n)
+        val dependents = Array(n) { IntArray(4) }
+        val dependentCount = IntArray(n)
+        val seenBlockerStamp = IntArray(n) { -1 }
+
         val exitDistance = IntArray(n)
         val exitTravelPx = IntArray(n)
         val blockedByUnknown = BooleanArray(n)
@@ -47,6 +120,8 @@ class PuzzleSolverEngine {
         val roiH = analysis.roiHeight
         val grid = analysis.componentGrid
         val lateralHalf = max(2, (analysis.estimatedStrokeWidth * 0.45f).roundToInt())
+        val lateralStride = max(1, lateralHalf)
+        val minUnknownArrowPx = max(60, analysis.estimatedStrokeWidth * analysis.estimatedStrokeWidth * 4)
 
         // Raycast from each arrow's tip in its exit direction to the board edge
         for (i in 0 until n) {
@@ -71,26 +146,43 @@ class PuzzleSolverEngine {
 
             while (x in 0 until roiW && y in 0 until roiH) {
                 dist++
-                for (lat in -lateralHalf..lateralHalf) {
+                // Probe center, then symmetric lateral offsets with stride (always checking outer bounds)
+                var lat = -lateralHalf
+                while (true) {
                     val rx = x + px * lat
                     val ry = y + py * lat
                     if (rx in 0 until roiW && ry in 0 until roiH) {
                         val hitCompId = grid[ry * roiW + rx]
                         if (hitCompId > 0 && hitCompId != arrow.componentId) {
-                            val blockerIdx = compToIndex[hitCompId]
-                            if (blockerIdx != null) {
-                                if (blockers[i].add(blockerIdx)) {
-                                    dependents[blockerIdx].add(i)
+                            val blockerIdx = if (hitCompId <= maxCompId) compToIndex[hitCompId] else -1
+                            if (blockerIdx >= 0) {
+                                if (seenBlockerStamp[blockerIdx] != i) {
+                                    seenBlockerStamp[blockerIdx] = i
+                                    val bLen = blockerCount[i]
+                                    if (bLen == blockers[i].size) {
+                                        blockers[i] = blockers[i].copyOf(bLen * 2)
+                                    }
+                                    blockers[i][bLen] = blockerIdx
+                                    blockerCount[i] = bLen + 1
+
+                                    val dLen = dependentCount[blockerIdx]
+                                    if (dLen == dependents[blockerIdx].size) {
+                                        dependents[blockerIdx] = dependents[blockerIdx].copyOf(dLen * 2)
+                                    }
+                                    dependents[blockerIdx][dLen] = i
+                                    dependentCount[blockerIdx] = dLen + 1
                                 }
                             } else {
                                 val unknownPx = analysis.componentPixelCounts[hitCompId] ?: Int.MAX_VALUE
-                                val minUnknownArrowPx = max(60, analysis.estimatedStrokeWidth * analysis.estimatedStrokeWidth * 4)
                                 if (unknownPx >= minUnknownArrowPx) {
                                     blockedByUnknown[i] = true
                                 }
                             }
                         }
                     }
+                    if (lat == lateralHalf) break
+                    val nextLat = lat + lateralStride
+                    lat = if (nextLat > lateralHalf) lateralHalf else nextLat
                 }
                 x += dx
                 y += dy
@@ -98,18 +190,16 @@ class PuzzleSolverEngine {
             exitDistance[i] = dist
         }
 
-        // Kahn's topological sort peeling unblocked arrows wave by wave
-        val inDegree = IntArray(n) { blockers[it].size }
-        val layerOf = IntArray(n) { 0 }
+        // Kahn's topological wave-peeling with primitive Min-Heap
+        val inDegree = IntArray(n) { blockerCount[it] }
+        val layerOf = IntArray(n)
         val removed = BooleanArray(n)
         val stepPositionOfArrow = IntArray(n) { -1 }
-        val readyQueue = PriorityQueue<Int>(
-            compareBy<Int> { layerOf[it] }.thenBy { exitDistance[it] }.thenBy { it }
-        )
+        val readyQueue = PrimitiveReadyMinHeap(n, layerOf, exitDistance)
 
         for (i in 0 until n) {
             if (inDegree[i] == 0 && !blockedByUnknown[i]) {
-                readyQueue.add(i)
+                readyQueue.push(i)
             }
         }
 
@@ -118,13 +208,20 @@ class PuzzleSolverEngine {
 
         while (orderedSteps.size < n) {
             if (readyQueue.isNotEmpty()) {
-                val u = readyQueue.poll() ?: break
+                val u = readyQueue.poll()
                 if (removed[u]) continue
                 removed[u] = true
-                val blockerStepList = if (blockers[u].isEmpty()) {
+                val bCount = blockerCount[u]
+                val blockerStepList = if (bCount == 0) {
                     emptyList()
                 } else {
-                    blockers[u].mapNotNull { b -> stepPositionOfArrow[b].takeIf { it >= 0 } }
+                    val list = ArrayList<Int>(bCount)
+                    val arr = blockers[u]
+                    for (bi in 0 until bCount) {
+                        val sp = stepPositionOfArrow[arr[bi]]
+                        if (sp >= 0) list.add(sp)
+                    }
+                    list
                 }
                 stepPositionOfArrow[u] = orderedSteps.size
                 orderedSteps.add(
@@ -138,19 +235,20 @@ class PuzzleSolverEngine {
                         exitTravelPx = exitTravelPx[u]
                     )
                 )
-                for (v in dependents[u]) {
+                val deps = dependents[u]
+                val dCount = dependentCount[u]
+                val nextLayer = layerOf[u] + 1
+                for (di in 0 until dCount) {
+                    val v = deps[di]
                     if (!removed[v]) {
-                        if (layerOf[u] + 1 > layerOf[v]) {
-                            layerOf[v] = layerOf[u] + 1
-                        }
+                        if (nextLayer > layerOf[v]) layerOf[v] = nextLayer
                         inDegree[v]--
                         if (inDegree[v] <= 0 && !blockedByUnknown[v]) {
-                            readyQueue.add(v)
+                            readyQueue.push(v)
                         }
                     }
                 }
             } else {
-                // Remaining arrows are either blocked by an unknown component or part of a cycle
                 var bestIdx = -1
                 var bestBlockers = Int.MAX_VALUE
                 for (i in 0 until n) {
@@ -172,14 +270,16 @@ class PuzzleSolverEngine {
                         exitTravelPx = exitTravelPx[bestIdx]
                     )
                 )
-                for (v in dependents[bestIdx]) {
+                val deps = dependents[bestIdx]
+                val dCount = dependentCount[bestIdx]
+                val nextLayer = layerOf[bestIdx] + 1
+                for (di in 0 until dCount) {
+                    val v = deps[di]
                     if (!removed[v]) {
-                        if (layerOf[bestIdx] + 1 > layerOf[v]) {
-                            layerOf[v] = layerOf[bestIdx] + 1
-                        }
+                        if (nextLayer > layerOf[v]) layerOf[v] = nextLayer
                         inDegree[v]--
                         if (inDegree[v] <= 0 && !blockedByUnknown[v]) {
-                            readyQueue.add(v)
+                            readyQueue.push(v)
                         }
                     }
                 }
